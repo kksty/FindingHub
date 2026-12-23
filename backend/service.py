@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from .catalog import catalog
-from .db import Project, Token, User, digest, now, uid
+from .db import Project, Token, User, digest, now, uid, token_hash
 
 root = Path(os.getenv("DATA_DIR", "data"))
 root.mkdir(exist_ok=True)
@@ -40,7 +40,7 @@ def get(m, k):
 def auth(s, key):
     t = s.scalar(
         select(Token).where(
-            Token.hash == digest(key.encode()),
+            Token.hash == token_hash(key),
             Token.revoked.is_(None),
             Token.expires > now(),
         )

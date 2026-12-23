@@ -1,0 +1,51 @@
+# REST 与 MCP 对应表
+
+所有业务路由使用 POST 和 JSON。令牌通过 Authorization Bearer 传入。请求体与 MCP 同名工具一致，字段见 [OpenAPI](http://127.0.0.1:18766/docs)。成功返回 request_id，业务错误返回 code、message、retryable 与 request_id。MCP 错误设置 isError。
+
+|MCP|REST|用途|
+|---|---|---|
+|get_context|/api/v1/findings/get_context|先查本人 ID、时区、限制与令牌范围。只读。仅限授权范围|
+|list_projects|/api/v1/projects/list_projects|返回项目 ID 与角色。只读。仅限授权范围|
+|get_project|/api/v1/projects/get_project|读取成员和项目约定。只读。仅限授权范围|
+|create_project|/api/v1/projects/create_project|新建项目并成为负责人。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_project|/api/v1/projects/update_project|修改项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|search_findings|/api/v1/findings/search_findings|摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。只读。仅限授权范围|
+|get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
+|list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
+|list_attachments|/api/v1/findings/list_attachments|附件清单。只读。仅限授权范围|
+|list_revisions|/api/v1/findings/list_revisions|修订快照。只读。仅限授权范围|
+|list_retests|/api/v1/findings/list_retests|复测记录。只读。仅限授权范围|
+|create_finding|/api/v1/findings/create_finding|只保存选中片段，例如 content=示例，可只传已完成附件。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_finding|/api/v1/findings/update_finding|局部编辑并创建修订。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|batch_create_findings|/api/v1/findings/batch_create_findings|items 按单条参数填写，可带 client_ref，默认原子提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|batch_update_findings|/api/v1/findings/batch_update_findings|items 按单条参数填写，可带 client_ref，默认原子提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|claim_finding|/api/v1/findings/claim_finding|认领。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|release_finding|/api/v1/findings/release_finding|释放。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|archive_finding|/api/v1/findings/archive_finding|归档。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|restore_finding|/api/v1/findings/restore_finding|恢复。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|assign_finding|/api/v1/findings/assign_finding|负责人改派。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|add_discovery|/api/v1/findings/add_discovery|追加原始贡献。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|link_findings|/api/v1/findings/link_findings|记录关联或保留独立。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|merge_findings|/api/v1/findings/merge_findings|从属记录映射至 target_id，先 dry_run 再 confirm。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|undo_merge|/api/v1/findings/undo_merge|撤销映射。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|restore_revision|/api/v1/findings/restore_revision|根据旧版创建修订。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|add_retest|/api/v1/findings/add_retest|追加复测结论。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|prepare_upload|/api/v1/uploads/prepare_upload|取得相对 PUT 地址，仅向同源传输，不发送长期凭证。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|complete_upload|/api/v1/uploads/complete_upload|核对摘要并取得附件编号。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|prepare_download|/api/v1/uploads/prepare_download|申请短期同源下载地址，下载仍需认证。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|export_findings|/api/v1/exports/export_findings|打包选中原件，不改变交付状态。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|get_export|/api/v1/exports/get_export|查看清单和短期同源下载地址，下载仍需认证。只读。仅限授权范围|
+|create_report|/api/v1/reports/create_report|按当前版本原子组批，regular 为常规。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|list_reports|/api/v1/reports/list_reports|列出报告批次。只读。仅限授权范围|
+|get_report|/api/v1/reports/get_report|查固定版本和条目。只读。仅限授权范围|
+|add_report_items|/api/v1/reports/add_report_items|纳入记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|remove_report_items|/api/v1/reports/remove_report_items|移出未交付记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_items|/api/v1/reports/update_report_items|items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_status|/api/v1/reports/update_report_status|依次 planned drafted reviewed delivered，交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|export_report|/api/v1/reports/export_report|按批次快照打包，不改变交付。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
+|get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|
+
+控制面仅 Web 令牌可调用 /api/v1/control/{op}。操作包括 create_user、disable、issue、tokens、revoke 和 member。上传及下载使用服务端给出的 /transfer/ 相对地址，票据有效期十分钟。

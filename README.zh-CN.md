@@ -1,13 +1,15 @@
 # FindingHub 协作台账
 
-使用 Docker Compose 和 Linux 容器。在仓库根目录运行以下命令。
+在仓库根目录运行 `docker compose up -d --build --wait`，打开[工作台](http://127.0.0.1:18766)。
 
-```sh
-docker compose up -d --build --wait
-docker compose exec hub python -m backend.db
-```
+|用途|用户名|本机默认密码|配置项|
+|---|---|---|---|
+|平台管理员|admin|`FindingHub_2026!`|ADMIN_PASSWORD|
+|PostgreSQL|postgres|`HubDB_2026!`|POSTGRES_PASSWORD|
 
-第二行仅首次执行，在私人终端显示一次管理员 Web 令牌。请妥善保存，30 天内到设置签发替代令牌并撤销旧令牌。打开[工作台](http://127.0.0.1:18766)，登录后新建项目。管理员可在设置创建用户，项目负责人通过用户 ID 添加成员。新用户凭自己的 Web 令牌登录。
+数据库名 postgres，容器内地址 db:5432。默认不映射数据库端口。默认密码仅限本机开发。团队部署前，请将 .env.example 复制为 .env（已有文件直接编辑），为两项设置不同的强密码。包含 $ 或 # 的值请使用单引号。保存后执行 `docker compose up -d --wait`，已有数据库也会同步密码，无需删除卷。不要提交 .env。
+
+首次密码登录自动建立管理员。网页登录会话有效期 12 小时。管理员可以在设置创建用户，项目负责人通过用户 ID 添加成员。成员选择“使用 Web 令牌”登录。独立签发的 Web 和 Agent 令牌需要单独撤销。
 
 ## 接入 Agent
 

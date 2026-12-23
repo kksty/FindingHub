@@ -12,6 +12,7 @@ def output(*args):
     return subprocess.check_output(args).decode().strip()
 
 
+os.environ.pop("DB_PASSWORD", None)
 python = sys.executable
 npm = shutil.which("npm")
 run(npm, "ci", cwd="frontend")

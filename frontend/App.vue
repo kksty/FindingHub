@@ -31,6 +31,9 @@ const states: Record<string, string> = {
 };
 const params = new URLSearchParams(window.location.search);
 const val = (k: string) => params.get(k) || "";
+const username = ref("admin"),
+  password = ref(""),
+  byToken = ref(false);
 const token = ref(""),
   me = ref<any>(),
   projects = ref<any[]>([]),
@@ -101,6 +104,25 @@ async function api(n: string, a: any = {}, write = false) {
       )[data.code] || data.code,
     );
   return data;
+}
+async function signIn() {
+  if (!byToken.value) {
+    const res = await fetch("/api/v1/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: username.value,
+        password: password.value,
+      }),
+    });
+    if (!res.ok)
+      throw Error(
+        res.status === 429 ? "登录过于频繁，请稍后再试" : "账号或密码错误",
+      );
+    token.value = (await res.json()).token;
+    password.value = "";
+  }
+  await login();
 }
 async function login() {
   me.value = await api("get_context");
@@ -325,7 +347,9 @@ async function settings(n: string, a: any = {}) {
   await api(n, { expected_version: project.value.version, ...a }, true);
   await login();
 }
-function logout() {
+async function logout() {
+  if (token.value.startsWith("session."))
+    await api("control/logout").catch(() => {});
   sessionStorage.removeItem("hub");
   location.href = "/";
 }
@@ -366,15 +390,36 @@ const localStorage = window.localStorage,
 </script>
 <template>
   <div v-if="!me" class="login">
-    <form @submit.prevent="login">
+    <form @submit.prevent="signIn">
       <b class="brand"><i>F</i> FindingHub</b>
       <h2>登录协作台账</h2>
+      <template v-if="!byToken"
+        ><el-input
+          v-model="username"
+          placeholder="账号"
+          autocomplete="username" /><el-input
+          v-model="password"
+          type="password"
+          placeholder="平台密码"
+          autocomplete="current-password"
+          show-password
+      /></template>
       <el-input
+        v-else
         type="password"
         v-model="token"
         placeholder="Web 访问令牌"
         show-password
-      /><el-button type="primary" native-type="submit">登录</el-button>
+      /><el-button type="primary" native-type="submit">登录</el-button
+      ><el-button
+        link
+        native-type="button"
+        @click="
+          byToken = !byToken;
+          token = '';
+        "
+        >{{ byToken ? "使用账号密码" : "使用 Web 令牌" }}</el-button
+      >
     </form>
   </div>
   <div v-else class="layout">

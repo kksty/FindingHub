@@ -11,14 +11,14 @@ from sqlalchemy.orm import DeclarativeBase, Session
 from sqlalchemy.orm import mapped_column as col
 
 from sqlalchemy import URL
-from pathlib import Path
+
 
 database = os.getenv("DATABASE_URL", "sqlite:///hub.db")
-if path := os.getenv("DB_PASSWORD_FILE"):
+if password := os.getenv("DB_PASSWORD"):
     database = URL.create(
         "postgresql+psycopg",
         username="postgres",
-        password=Path(path).read_text().strip(),
+        password=password,
         host="db",
         database="postgres",
     )
@@ -86,9 +86,19 @@ class Event(Base):
     result = col(String)
 
 
-def issue(s, user, scope, days):
-    raw = secrets.token_urlsafe(40)
-    t = Token(user=user, hash=digest(raw.encode()), scope=scope, expires=now(days))
+def token_hash(raw):
+    if raw.startswith("session."):
+        import hmac
+
+        return hmac.digest(
+            os.getenv("ADMIN_PASSWORD", "").encode(), raw.encode(), "sha256"
+        ).hex()
+    return digest(raw.encode())
+
+
+def issue(s, user, scope, days, session=False):
+    raw = ("session." if session else "") + secrets.token_urlsafe(40)
+    t = Token(user=user, hash=token_hash(raw), scope=scope, expires=now(days))
     s.add(t)
     s.flush()
     return dict(token=raw, id=t.id, expires=t.expires)

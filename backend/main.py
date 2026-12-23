@@ -1,5 +1,5 @@
 from sqlalchemy.orm.attributes import flag_modified
-import asyncio
+import asyncio, hmac
 import json
 import os
 import time
@@ -131,11 +131,14 @@ limits = {}
 @app.middleware("http")
 async def gate(req: Request, call_next):
     ip = req.client.host if req.client else "local"
+    logging_in = req.url.path == "/api/v1/login"
+    if logging_in:
+        ip += "/login"
     bucket = int(time.time() / 60)
     if limits.get(ip, [0])[0] != bucket:
         limits[ip] = [bucket, 0]
     limits[ip][1] += 1
-    if limits[ip][1] > int(os.getenv("RATE_LIMIT", "600")):
+    if limits[ip][1] > (10 if logging_in else int(os.getenv("RATE_LIMIT", "600"))):
         return await failure(req, Error("rate_limit", 429))
     if req.url.path == "/mcp":
         try:
@@ -198,6 +201,38 @@ async def invalid(req, e):
     return await failure(req, Error("invalid", 422))
 
 
+@app.post("/api/v1/login")
+def login(body: dict):
+    password = os.getenv("ADMIN_PASSWORD")
+    supplied = body.get("password")
+    if (
+        not password
+        or body.get("username") != "admin"
+        or not isinstance(supplied, str)
+        or not hmac.compare_digest(supplied.encode(), password.encode())
+    ):
+        raise Error("unauthorized", 401)
+    with Session(engine) as s, s.begin():
+        u = s.get(User, "admin")
+        if not u:
+            s.add(User(id="admin", name="admin", admin=True))
+        else:
+            require(u.admin and not u.disabled)
+        s.add(
+            Event(
+                id=uid(),
+                project="",
+                user="admin",
+                client="web",
+                action="login",
+                resource="admin",
+                time=now(),
+                result="ok",
+            )
+        )
+        return issue(s, "admin", "web", 0.5, session=True)
+
+
 @app.post("/api/v1/control/{op}")
 def control(op: str, req: Request, body: dict):
     try:
@@ -207,7 +242,9 @@ def control(op: str, req: Request, body: dict):
             pid = body.get("project_id", "")
             user = body.get("user", u.id)
             result = {"ok": True}
-            if op == "create_user":
+            if op == "logout":
+                t.revoked = now()
+            elif op == "create_user":
                 require(u.admin)
                 user = body["user"]
                 check(

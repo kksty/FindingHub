@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 24
       - run: pip install -r requirements.txt
-      - run: python -m playwright install --with-deps chromium
+      - run: google-chrome --version || python -m playwright install --with-deps chromium
       - run: python verify.py
       - run: docker compose up -d --build --wait
       - run: curl --fail http://127.0.0.1:18766/health

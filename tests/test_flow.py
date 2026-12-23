@@ -1,4 +1,4 @@
-import asyncio, subprocess, sys, time, io, zipfile
+import os, shutil, asyncio, subprocess, sys, time, io, zipfile
 from concurrent.futures import ThreadPoolExecutor
 import pytest, httpx
 from mcp import ClientSession
@@ -13,6 +13,9 @@ def headers(k):
     return {"Authorization": "Bearer " + k}
 
 
+test_password = uid()
+
+
 @pytest.fixture(scope="module")
 def hub():
     proc = subprocess.Popen(
@@ -24,7 +27,8 @@ def hub():
             "--port",
             "18765",
             "--no-access-log",
-        ]
+        ],
+        env={**os.environ, "ADMIN_PASSWORD": test_password},
     )
     try:
         with httpx.Client(base_url=url, trust_env=False) as c:
@@ -227,12 +231,15 @@ def test_browser(hub):
     c, users, keys, web, pid, api = hub
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
-            channel="chrome" if sys.platform == "win32" else None
+            channel="chrome"
+            if sys.platform == "win32" or shutil.which("google-chrome")
+            else None
         )
         page = browser.new_page()
         page.set_default_timeout(4000)
         page.on("pageerror", lambda e: print(e))
         page.goto(url)
+        page.get_by_text("使用 Web 令牌").click()
         page.get_by_placeholder("Web 访问令牌").fill(web)
         page.get_by_role("button", name="登录", exact=True).click()
         page.get_by_text("新增记录").click()
@@ -301,3 +308,20 @@ def test_ticket_and_batch(hub):
     result = api("batch_create_findings", items=items, partial=True)
     assert "id" in result["items"][0] and "error" in result["items"][1]
     assert api("search_findings", keyword="batch-only")["total"] == 1
+
+
+def test_admin_login(hub):
+    c = hub[0]
+    assert (
+        c.post(
+            "/api/v1/login", json={"username": "admin", "password": "incorrect"}
+        ).status_code
+        == 401
+    )
+    response = c.post(
+        "/api/v1/login", json={"username": "admin", "password": test_password}
+    )
+    h = {**headers(response.json()["token"]), "X-Client": "web"}
+    assert c.post("/api/v1/findings/get_context", headers=h, json={}).json()["admin"]
+    assert c.post("/api/v1/control/logout", headers=h, json={}).is_success
+    assert c.post("/api/v1/findings/get_context", headers=h, json={}).status_code == 401

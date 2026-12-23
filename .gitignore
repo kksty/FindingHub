@@ -10,3 +10,4 @@ dist/
 *.zip
 playwright-report/
 *.dump
+backup/
