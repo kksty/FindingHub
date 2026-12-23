@@ -1,18 +1,100 @@
-# FindingHub
+# FindingHub · 团队漏洞台账
 
-[中文快速开始](README.zh-CN.md) · [API map](docs/API.md) · [Validation and limitations](docs/STATUS.md)
+**团队共享漏洞和证据，每个人用自己的 Agent 和 Skill 生成自定义报告。**
 
-A shared ledger for findings, evidence and revision-pinned report batches. Bring your own MCP client and keep report generation local. No model key required.
+[快速开始](#快速开始) · [部署与备份](docs/OPS.md) · [接口对照表](docs/API.md) · [验收记录](docs/STATUS.md) · [English](README.en.md)
 
-## Local start
+## 为什么用 FindingHub
 
-Run `docker compose up -d --build --wait` with Linux containers. The local administrator login is `admin` / `FindingHub_2026!`. PostgreSQL uses `postgres` / `HubDB_2026!` on the private Compose network. Before sharing access, copy .env.example to .env, change ADMIN_PASSWORD and POSTGRES_PASSWORD, then run `docker compose up -d --wait`. This also updates existing database volumes. The Web session lasts 12 hours. Revoke issued API tokens separately.
+一次渗透测试结束后，漏洞资料可能散在同事的笔记、不同平台导出的 Markdown 和本地截图目录里。写报告时，团队还得弄清楚三件事。
 
-Under 设置 → 用户管理, the administrator can create personal accounts and reset passwords. Assign members per project under 项目成员. Password resets and disabling an account revoke its tokens. Report delivery requires explicit confirmation by a project lead.
+- **哪些漏洞还没人写？** 在项目里筛选未安排、无人认领的记录，认领后同事就能看到谁在写。
+- **两个人发现的是同一个问题吗？** 对照来源和原文，先标记疑似重复，再由负责人确认。合并后保留双方的贡献、附件和历史，也可以撤销。
+- **上周写报告用的是哪一版？** 把选中的漏洞加入批次，锁定当时的修订和附件。后来有人补充材料，原批次仍能取回当时的内容。
 
-Open [the ledger](http://127.0.0.1:18766), log in, create a project and issue a separate write token under 设置. Connect a Streamable HTTP client to `http://127.0.0.1:18766/mcp` with an Authorization Bearer header. Start with get_context and list_projects. Use HTTPS for a team deployment. [OpenAPI](http://127.0.0.1:18766/docs) is served by the same app.
+团队只需要共用一份台账。成员可以使用不同的 Agent、私人 Skill 和报告模板。换电脑、换客户端或开启新会话后，仍能按项目找回已归档的资料。
 
-## Verification
+## 工作流
 
-Install Python 3.14, Node 24+, Docker and the locked Python dependencies in a virtual environment. Install Chrome on Windows or run `python -m playwright install --with-deps chromium` on Linux. Run `python verify.py`. This builds the UI, runs tests using disposable PostgreSQL and restores the test backup into a second database. Port 18765 must be free.
+```mermaid
+flowchart TB
+    subgraph sources["资料来源"]
+        A["同事的测试笔记"]
+        B["不同平台导出的 Markdown"]
+        C["其他格式的漏洞记录和附件"]
+    end
+    A & B & C --> agent["个人 Agent，例如 DSH"]
+    agent -->|"确认范围后归档"| api
+    subgraph hub["FindingHub · 团队共享"]
+        api["MCP / REST API"]
+        web["Web 台账"] -->|"查看、筛选、认领"| api
+        api --> projects["项目与成员"]
+        api --> findings["漏洞、来源与修订"]
+        api --> files["证据与原始附件"]
+        api --> batches["批次与进度记录"]
+    end
+    api -->|"取回选中版本的原文和附件"| agent
+    agent -->|"按个人规则编排"| skill["个人报告 Skill"]
+    skill --> output["自定义报告"]
+    agent -.->|"按用户要求回写进度"| batches
+```
 
+**FindingHub 提供写报告所需的材料。** 人可以在 Web 上挑选漏洞，Agent 也可以通过 MCP 查询和取回。平台导出的 ZIP 包含原文、附件和清单。报告内容、排版和输出格式由个人 Agent 和 Skill 决定，私人模板无需上传。
+
+### 一次跨会话协作
+
+假设你拿到 8 条漏洞记录和一个截图目录。
+
+**第一天，先写 3 条，存下 5 条。** 你可以这样告诉自己的 Agent。
+
+> 前 3 条直接按我的 Skill 写报告。后 5 条和对应截图存到项目 A，先别写。不要上传整份原始文件。
+
+Agent 在本地处理前 3 条，只归档其余 5 条及获准上传的附件。平台返回编号、版本和缺失附件。若材料无法可靠拆分，先确认上传范围。
+
+**第二天，同事认领 1 条。** 同事用自己的账号在漏洞池或 Agent 中查看项目 A，认领其中一条。其他人仍然可以查看它。
+
+**一周后，在新会话里继续。**
+
+> 找出项目 A 里我提交或发现、还没安排写作且无人认领的漏洞。先给我看标题和编号。
+
+此时应看到 4 条。选定其中 2 条后，可以继续说。
+
+> 认领这两条，加入同一个批次，取回原文和附件。检查缺失项后，用我的 Skill 生成自定义报告。成功后只登记草稿。
+
+剩余 2 条继续留在库存里。**下载资料不会自动标记为已写，生成草稿也不会自动标记为已交付。** 实际交付由团队在平台外完成，项目负责人可以事后登记结果。紧急通报时间与写作进度分开记录，可留空。
+
+## 快速开始
+
+准备支持 Linux 容器的 Docker Compose，在仓库根目录执行以下命令。
+
+```sh
+docker compose up -d --build --wait
+```
+
+打开 [Web 台账](http://127.0.0.1:18766)，用本机默认账号 `admin` 和密码 `FindingHub_2026!` 登录。**团队使用前请更换默认密码。** 数据库凭据、配置方法和令牌说明见[中文部署指南](README.zh-CN.md)。
+
+1. 管理员在「设置 → 用户管理」创建个人账号。
+2. 新建项目，在「设置 → 项目成员」分配负责人、贡献者或只读权限。
+3. 在「漏洞池」登记一条[虚构资料](examples/fixture.json)，或让已连接的 Agent 归档选中的内容。正文和附件任选其一即可。
+4. 在「我的工作」查看队列。需要固定写作范围时，选择漏洞并新建批次。
+
+## 接入个人 Agent
+
+在「设置 → 账号与令牌」签发单独的 MCP 令牌。平台无需模型密钥，也不要求安装 FindingHub 专用 Skill。
+
+| 接入项 | 配置 |
+| --- | --- |
+| 传输协议 | Streamable HTTP |
+| 本机端点 | `http://127.0.0.1:18766/mcp` |
+| 请求头 | `Authorization: Bearer <个人令牌>` |
+| 初次连接 | 调用 `get_context` 和 `list_projects` 确认身份和可见项目 |
+| DSH | [Cordis 配置示例](examples/findinghub.cordis.yml)，使用环境变量注入令牌 |
+| 自有脚本 | [OpenAPI](http://127.0.0.1:18766/docs) 和 [REST / MCP 接口对照表](docs/API.md) |
+
+远程访问请使用团队的 HTTPS 地址。令牌、临时下载链接和原始证据都不应写进公开文档。使用外部模型时，请先确认团队允许发送的资料范围。
+
+## 开发与验收
+
+后端使用 FastAPI、官方 MCP Python SDK 和 PostgreSQL，前端使用 Vue 3、TypeScript 和 Element Plus。REST 与 MCP 共用权限检查、业务事务和审计。
+
+按[开发环境说明](README.zh-CN.md#自动验收)安装依赖后运行 `python verify.py`。验收使用虚构数据和临时数据库，覆盖双用户协作、跨会话取回、浏览器操作、版本锁定、迁移和备份恢复。详见[验收范围与限制](docs/STATUS.md)。
