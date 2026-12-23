@@ -1,0 +1,4 @@
+interface:
+  display_name: "FindingHub 报告资料"
+  short_description: "在当前报告工作区查询账号可访问的台账、检查证据、取回原件和记录写作进度"
+  default_prompt: "用 $findinghub 核对当前台账和所选报告的证据完整性。"

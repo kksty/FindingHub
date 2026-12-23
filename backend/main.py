@@ -235,16 +235,8 @@ def health():
     return {"ok": True}
 
 
-def register(n, model):
-    def api(req: Request, body: model):
-        return execute(
-            n,
-            body.model_dump(mode="json", exclude_none=True),
-            key(req),
-            client_name(req),
-        )
-
-    group = (
+def api_group(n):
+    return (
         "reports"
         if "report" in n
         else "exports"
@@ -255,6 +247,18 @@ def register(n, model):
         if "project" in n
         else "findings"
     )
+
+
+def register(n, model):
+    def api(req: Request, body: model):
+        return execute(
+            n,
+            body.model_dump(mode="json", exclude_none=True),
+            key(req),
+            client_name(req),
+        )
+
+    group = api_group(n)
     app.post("/api/v1/" + group + "/" + n, name=n, description=descriptions[n])(api)
 
 
@@ -581,6 +585,58 @@ def serve_file(req, pid, ticket, temp):
             media_type="application/octet-stream",
             headers={"Content-Disposition": "attachment", "Cache-Control": "no-store"},
         )
+
+
+@app.post("/api/v1/skill/download")
+def download_skill(req: Request):
+    from .skill_bundle import build_bundle
+    from fastapi import Response
+
+    with Session(engine) as s, s.begin():
+        u, _ = auth(s, key(req))
+        # Preserve the HTTPS origin visible to the browser behind a TLS proxy.
+        from urllib.parse import urlsplit
+
+        origin = req.headers.get("origin", str(req.base_url).rstrip("/"))
+        try:
+            base = urlsplit(origin)
+            check(
+                base.netloc == req.headers.get("host")
+                and base.username is None
+                and origin == f"{base.scheme}://{base.netloc}"
+                and (
+                    base.scheme == "https"
+                    or (
+                        base.scheme == "http"
+                        and base.hostname in ("127.0.0.1", "localhost", "::1")
+                    )
+                ),
+                "invalid_origin",
+                400,
+            )
+        except ValueError:
+            raise Error("invalid_origin", 400) from None
+        data = build_bundle(origin, u.id, api_group)
+        s.add(
+            Event(
+                id=uid(),
+                project="",
+                user=u.id,
+                client=client_name(req),
+                action="download_skill",
+                resource=u.id,
+                time=now(),
+                result="ok",
+            )
+        )
+    return Response(
+        data,
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": "attachment; filename=findinghub-skill.zip",
+        },
+    )
 
 
 app.mount("/", StaticFiles(directory="frontend/dist", html=True, check_dir=False))

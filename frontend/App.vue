@@ -1362,8 +1362,9 @@ const confirm = window.confirm.bind(window),
     >
       <div class="stack">
         <p>
-          清单只包含项目、编号、版本和取回参数。复制后粘贴到已连接 FindingHub 的
-          Agent，另行说明要查看资料还是调用你的 Skill 写报告。
+          清单只包含项目、编号、版本和取回参数。请粘贴到已安装 FindingHub Skill
+          的报告工作区，说明要查看资料还是按你的模板写报告。也可交给已接入 MCP
+          的 Agent。
         </p>
         <el-input
           type="textarea"

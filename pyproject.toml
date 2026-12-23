@@ -2,3 +2,6 @@
 target-version = "py314"
 [tool.ruff.lint]
 select = ["F","E9"]
+
+[tool.ruff.per-file-target-version]
+"backend/skill_package/**/*.py" = "py310"

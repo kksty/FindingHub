@@ -182,7 +182,12 @@ async function copy() {
 </script>
 <template>
   <div class="setup stack">
-    <h3>连接个人 Agent</h3>
+    <h3>通过 MCP 连接个人 Agent</h3>
+    <el-alert
+      type="warning"
+      :closable="false"
+      title="全局 MCP 会在其他工作区显示工具。仅在报告项目使用 Hub 时请选项目级 Skill。"
+    />
     <p>
       当前账号 <b>{{ me.user }}</b>　·　{{ endpoint }}
     </p>

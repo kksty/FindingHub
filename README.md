@@ -2,7 +2,57 @@
 
 **把多个平台产出的漏洞报告整理成团队共享的漏洞库。用自己的 Agent 查重、选取证据、跟踪写作进度，再用自己的 Skill 生成自定义报告。**
 
-[一键接入](#一键接入) · [Agent 接入提示词](#agent-接入提示词) · [快速开始](#快速开始) · [部署与备份](docs/OPS.md) · [接口对照表](docs/API.md) · [验收记录](docs/STATUS.md) · [English](README.en.md)
+[项目级 Skill](#项目级-skill) · [MCP 接入](#可选的-mcp-接入) · [快速开始](#快速开始) · [部署与备份](docs/OPS.md) · [接口对照表](docs/API.md) · [验收记录](docs/STATUS.md) · [English](README.en.md)
+
+## 项目级 Skill
+
+**推荐给把写代码和写报告分开的 DSH 用户。** 只在「报告」工作区安装一次。以后从这里打开新会话，就可以查询账号有权限访问的所有 Hub 台账，跨项目取资料，按自己的模板生成报告。「代码」工作区无需加载 FindingHub 工具。无需全局 MCP、额外启动脚本或每次粘贴接入提示词。
+
+| 范围 | 由什么决定 |
+| --- | --- |
+| 哪个 DSH 工作区能发现 Skill | 把安装包解压到哪个本地项目根目录 |
+| 能查询哪些 Hub 项目 | 平台账号的成员关系和管理员权限 |
+| 本次操作哪本台账 | 你点名的项目或选择清单中的项目 ID。没有指定时才使用账号默认项目 |
+
+### 安装到报告工作区
+
+1. 登录 [FindingHub](http://127.0.0.1:18766)，打开 **设置 → Agent 接入 → 项目级 Skill（推荐）**，点击 **下载项目级 Skill**。网页当前选中的台账不影响下载。远程访问时请通过报告电脑可访问的 HTTPS 地址打开平台。
+2. 将 ZIP 中的整个 `.agents` 目录解压到报告工作区根目录。已有其他 Skill 时合并目录，只更新其中的 `findinghub`。不要多套一层压缩包名称，也不要放进用户主目录或代码项目。
+3. 使用 Python 3.10 或更高版本，在报告目录打开终端，执行下面的命令。核对平台地址和账号后，自己输入平台密码。无需安装额外依赖。
+
+```powershell
+Set-Location 'D:\报告'
+python .agents/skills/findinghub/scripts/hub.py login
+python .agents/skills/findinghub/scripts/hub.py status
+```
+
+4. 在 DSH 打开「报告」根目录，新建会话。可以直接说「列出我在 Hub 里能访问的项目」，然后说「从 Hub 的商城项目取回第一批资料，先查证据，再用我的报告 Skill 写到当前报告目录」。下次还可以指定其他 Hub 项目，不用重装或改默认项目。
+
+```text
+D:\代码\                              独立工作区，不安装
+D:\报告\                              独立工作区，从这里启动会话
+  .agents\skills\findinghub\SKILL.md
+  .agents\skills\findinghub\scripts\hub.py
+  .agents\skills\自己的报告技能\        已有模板和写作规则继续使用
+```
+
+**检查目录边界。** [DSH 的 Skill 发现规则](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md) 会优先找最近含 `.git` 的祖先目录，找不到时使用当前工作目录。如果代码和报告在同一个 Git 根目录下，请把报告工作区独立出来。之前配置过全局 FindingHub MCP 时，只停用该服务并重启客户端。不要同时把这个 Skill 安装到全局技能目录。
+
+**登录与退出。** ZIP 含平台地址、账号名、脚本和业务接口说明，不含密码、会话或漏洞资料。凭据单独保存在本机用户目录的 `.findinghub` 下，按报告目录、平台和账号区分。Windows 使用当前用户的 DPAPI 加密保存登录凭据，其他系统仅缓存 12 小时会话。会话失效、工作区移动或密码修改后重新执行 login。将 login 改为 logout 清除本地登录。Skill 的发现范围不代替操作系统或服务端的权限隔离。
+
+**职责分工。** FindingHub Skill 负责调用 REST 接口查询、入库、取回证据和维护状态。报告内容与排版仍由报告工作区里的 Agent 和你的写作 Skill 决定。需要客户端允许运行本地 Python 和访问平台。只下载或写作不会自动登记交付。
+
+### Agent 接入提示词
+
+想让 DSH 帮忙安装时，在**报告工作区**把下载的 ZIP 路径和下面这段话交给 Agent。已经手动安装的用户可以跳过。
+
+```text
+请把我下载的 findinghub-skill.zip 安装到当前报告工作区。
+先核对这里是否是 DSH 识别的独立项目根目录。若与代码项目共用 Git 根目录，先告诉我，不要安装到共同父目录。
+只解压 .agents/skills/findinghub，保留其他 Skill，不要写入用户全局配置，也不要添加 MCP。
+检查 Python 版本和安装路径。若尚未登录，告诉我在个人终端执行的 login 命令，不要索取密码。
+已登录时执行 status，核对账号、默认台账和全部可见项目。本次不创建或修改 Hub 数据。
+```
 
 ## 本机默认账号与密码
 
@@ -12,34 +62,6 @@
 | PostgreSQL 数据库 | `postgres` | `HubDB_2026!` | `POSTGRES_PASSWORD` |
 
 数据库名为 `postgres`，Compose 内部地址为 `db:5432`，默认不向宿主机开放。已修改时以本机 `.env` 或部署环境为准。**默认值仅供本机开发，团队使用前请更换两项密码。** Agent 只需要个人平台账号。
-
-## 一键接入
-
-**只需配置一次。** 客户端每次启动加载同一份配置，新会话就能直接使用 FindingHub。无需重复粘贴提示词，也无需手动填写环境变量。
-
-1. 用个人账号登录平台，在 **设置 → Agent 接入** 选择 DSH、Codex 或 Claude Code。输入一次平台密码，点击 **一键生成 MCP 配置**。
-2. **DSH** 用户点击「保存到客户端目录」，在 Windows 文件选择框输入 `%USERPROFILE%\.dsh` 并进入该目录，保留文件名 `cordis.patch.yml`。macOS 和 Linux 使用 `~/.dsh`。设置过 `DSH_HOME` 时用该目录。只想对 Web 生效时，改放在其 `profiles/web` 子目录。
-3. 如果浏览器不支持直接保存，可下载 `findinghub.cordis.yml`，改名为 `cordis.patch.yml` 后放在上面的目录。已有文件时**保留原内容**，将生成的 YAML 列表项合并进去，同名服务只留一份。重启 DSH，打开新会话即可。
-4. 第一次可以问「检查 FindingHub 连接，告诉我当前账号和默认项目」。想长期使用同一项目，在平台切换项目，打开「设置 → 设为默认项目」。
-
-只想先试一次，可在下载目录运行 `dsh web --patch ./findinghub.cordis.yml`。此参数仅对本次启动生效。详见 [DSH 的配置加载说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.zh.md)。
-
-**Codex** 将生成的配置节合并到 `~/.codex/config.toml`。**Claude Code** 可用 `claude --mcp-config ./findinghub.mcp.json` 加载下载文件，跨次启动时仍要加载该文件。已有同名配置时只更新对应条目。
-
-配置包含可还原的个人账号密码，仅保存在自己可访问的本地目录。不要发送给 Agent、粘贴到聊天、提交到 Git 或共享文件。修改密码后重新生成。远程客户端请用可访问的 HTTPS 地址打开平台后生成配置，本机地址只适合在同一台机器上连接。
-
-## Agent 接入提示词
-
-已配置的客户端无需重复输入。首次需要 Agent 协助安装时，可以复制下面这段，文件内容留在本机。
-
-```text
-请检查当前客户端是否已连接 FindingHub。若已有连接，直接验证。
-若尚未配置，请使用我从平台下载的 FindingHub 配置文件，
-只将 findinghub 这一项合并到当前客户端的个人配置，保留其他服务。
-不要把文件内容、认证头或密码输出到聊天和日志。缺少文件时只问我保存路径。
-加载后调用 get_context 和 list_projects，告诉我登录账号和默认项目。
-本次只验证连接，不创建项目、不写入业务数据。需要重启时说明如何重启。
-```
 
 ## 为什么是 [**FindingHub**](https://github.com/kksty/FindingHub)？
 
@@ -60,7 +82,7 @@ FindingHub 让个人 Agent 可以按项目保存和查询**每一条漏洞**。�
 
 ## 如何融入你的工作流？
 
-先选一份从其他平台导出的漏洞报告。连接 [FindingHub MCP](#接入个人-agent) 后，下面五步都可以直接交给你的 Agent，无需先在 Web 上勾选漏洞。想亲自翻看证据或让同事复核时，也可以随时打开 Web，双方看到的是同一个项目。
+先选一份从其他平台导出的漏洞报告。安装[项目级 Skill](#项目级-skill) 或接入 MCP 后，下面五步都可以直接交给你的 Agent，无需先在 Web 上勾选漏洞。想亲自翻看证据或让同事复核时，也可以随时打开 Web，双方看到的是同一个项目。
 
 1. **选材料。** 把 Agent 渗透测试平台生成的漏洞报告、其他平台导出的报告或同事的测试笔记交给个人 Agent，指出配套的附件目录。可以选整份报告，也可以只选其中几条。让 Agent 先列出识别到的漏洞、来源和对应截图，确认哪些内容可以共享。
 2. **查重入库。** 让 Agent 找到或创建项目，按来源、关键词和标签搜索已有记录，逐条或批量保存选中的原文和附件。遇到相似记录，按[去重流程](#漏洞如何去重)核对。保留独立贡献，返回编号与缺件清单。
@@ -101,7 +123,7 @@ flowchart TB
     agent -.->|"按用户要求回写进度"| batches
 ```
 
-**FindingHub 提供写报告所需的材料。** Agent 通过 MCP 查询和申请打包，客户端通过同一服务的 HTTP 接口传输文件。平台导出的 ZIP 包含原文、附件和清单。报告内容、排版和输出格式由个人 Agent 和 Skill 决定，私人模板无需上传。
+**FindingHub 提供写报告所需的材料。** Agent 通过项目级 Skill 或 MCP 查询和申请打包，客户端通过同一服务的 HTTP 接口传输文件。平台导出的 ZIP 包含原文、附件和清单。报告内容、排版和输出格式由个人 Agent 和 Skill 决定，私人模板无需上传。
 
 ### 漏洞如何去重
 
@@ -175,7 +197,7 @@ Agent 先调用 `get_report` 获取批次版本，再通过 `update_report_items
 docker compose up -d --build --wait
 ```
 
-希望全程使用 Agent 时，按[本地管理 MCP 指南](docs/CONTROL.md)登录，再[连接业务 MCP](#接入个人-agent)创建项目。
+日常查询和创建 Hub 项目可使用[报告工作区 Skill](#项目级-skill)。如需用 Agent 管理账号和成员，单独参考[本地管理 MCP 指南](docs/CONTROL.md)。
 
 也可以打开 [Web 台账](http://127.0.0.1:18766)，用本机默认账号 `admin` 和密码 `FindingHub_2026!` 登录。**团队使用前请更换默认密码。** 数据库凭据、配置方法和账号说明见[中文部署指南](README.zh-CN.md)。
 
@@ -189,6 +211,21 @@ docker compose up -d --build --wait
 在项目页打开「批量导入」，选择 JSON 数组文件，预览同标题、同正文、同来源的候选以及未找到的 Markdown 图片。默认仅勾选有效新增行。关闭面板可暂停，重新打开后从任务继续，失败行可按行号修正再重试。勾选漏洞或打开报告批次后可执行「证据检查」。项目「操作记录」支持按账号、客户端、操作筛选。
 
 内置 admin 可在「设置 → 用户管理」授权其他管理员。管理员能访问所有项目并在「设置 → 自动备份」设置周期、保留份数和目标子目录。已有实例使用 [升级脚本](upgrade.ps1)，详见[备份和恢复](docs/OPS.md)。
+
+## 可选的 MCP 接入
+
+适合需要跨工作区共用连接的用户。客户端每次启动加载同一份配置，新会话就能直接使用 FindingHub。无需重复粘贴提示词，也无需手动填写环境变量。
+
+1. 用个人账号登录平台，在 **设置 → Agent 接入 → MCP 配置** 选择 DSH、Codex 或 Claude Code。输入一次平台密码，点击 **一键生成 MCP 配置**。
+2. **DSH** 用户点击「保存到客户端目录」，在 Windows 文件选择框输入 `%USERPROFILE%\.dsh` 并进入该目录，保留文件名 `cordis.patch.yml`。macOS 和 Linux 使用 `~/.dsh`。设置过 `DSH_HOME` 时用该目录。只想对 Web 生效时，改放在其 `profiles/web` 子目录。
+3. 如果浏览器不支持直接保存，可下载 `findinghub.cordis.yml`，改名为 `cordis.patch.yml` 后放在上面的目录。已有文件时**保留原内容**，将生成的 YAML 列表项合并进去，同名服务只留一份。重启 DSH，打开新会话即可。
+4. 第一次可以问「检查 FindingHub 连接，告诉我当前账号和默认项目」。想长期使用同一项目，在平台切换项目，打开「设置 → 设为默认项目」。
+
+只想先试一次，可在下载目录运行 `dsh web --patch ./findinghub.cordis.yml`。此参数仅对本次启动生效。详见 [DSH 的配置加载说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.zh.md)。
+
+**Codex** 将生成的配置节合并到 `~/.codex/config.toml`。**Claude Code** 可用 `claude --mcp-config ./findinghub.mcp.json` 加载下载文件，跨次启动时仍要加载该文件。已有同名配置时只更新对应条目。
+
+配置包含可还原的个人账号密码，仅保存在自己可访问的本地目录。不要发送给 Agent、粘贴到聊天、提交到 Git 或共享文件。修改密码后重新生成。远程客户端请用可访问的 HTTPS 地址打开平台后生成配置，本机地址只适合在同一台机器上连接。
 
 ## 接入个人 Agent
 

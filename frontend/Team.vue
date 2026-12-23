@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import SkillSetup from "./SkillSetup.vue";
 import McpSetup from "./McpSetup.vue";
 import BackupSettings from "./BackupSettings.vue";
 import { ElMessage } from "element-plus";
@@ -15,9 +16,8 @@ const props = defineProps<{
   settings: Function;
   logout: Function;
 }>();
-const tab = ref(
-  props.project.id ? "members" : props.me.admin ? "accounts" : "access",
-);
+const mode = ref("skill");
+const tab = ref("agent");
 const lead = computed(() => props.me.admin);
 const form = ref<any>(),
   member = ref(""),
@@ -74,6 +74,25 @@ function toggle(u: any) {
 <template>
   <article class="team">
     <el-tabs v-model="tab">
+      <el-tab-pane name="agent" label="Agent 接入">
+        <template v-if="tab === 'agent'">
+          <div class="bar">
+            <el-button
+              :type="mode === 'skill' ? 'primary' : 'default'"
+              @click="mode = 'skill'"
+              >项目级 Skill（推荐）</el-button
+            >
+            <el-button
+              :type="mode === 'mcp' ? 'primary' : 'default'"
+              @click="mode = 'mcp'"
+              >MCP 配置</el-button
+            >
+          </div>
+          <SkillSetup v-if="mode === 'skill'" :me="me" />
+          <McpSetup v-else :me="me" />
+        </template>
+      </el-tab-pane>
+
       <el-tab-pane v-if="project.id" name="members" label="项目成员">
         <div class="bar">
           <UsersRound />
@@ -135,9 +154,6 @@ function toggle(u: any) {
           >
         </div>
       </el-tab-pane>
-      <el-tab-pane name="mcp" label="Agent 接入"
-        ><McpSetup v-if="tab === 'mcp'" :me="me"
-      /></el-tab-pane>
       <el-tab-pane v-if="me.admin" label="用户管理" name="accounts">
         <div class="bar">
           <ShieldCheck />

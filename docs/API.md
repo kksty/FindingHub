@@ -1,5 +1,7 @@
 # REST 与 MCP 对应表
 
+报告工作区优先使用[项目级 Skill](../README.md#项目级-skill)。登录后 POST /api/v1/skill/download 下载 ZIP，请求无需指定项目。包内 operations.json 提供下表业务接口的参数，不含控制面接口。Skill 读取 get_context、list_projects 后按用户选择传 project_id，仅在未指定时使用默认项目。审计客户端名为 rest/FindingHub-Skill。
+
 所有业务路由使用 POST 和 JSON。业务接口使用 HTTP Basic 或登录后的 HttpOnly Cookie，客户端可发送 X-Client 名称。请求体与 MCP 同名工具一致，字段见 [OpenAPI](http://127.0.0.1:18766/docs)。成功返回 request_id，业务错误返回 code、message、retryable 与 request_id。MCP 错误设置 isError。
 
 |MCP|REST|用途|

@@ -1098,6 +1098,11 @@ def test_mcp_config_download(hub, tmp_path):
         page.get_by_role("button", name="登录", exact=True).click()
         page.locator("nav button").last.click()
         page.get_by_role("tab", name="Agent 接入").click()
+        with page.expect_download() as bundle:
+            page.get_by_role("button", name="下载项目级 Skill").click()
+        with zipfile.ZipFile(bundle.value.path()) as z:
+            assert ".agents/skills/findinghub/SKILL.md" in z.namelist()
+        page.get_by_role("button", name="MCP 配置", exact=True).click()
         field = page.get_by_placeholder("再次输入平台密码")
         generate = page.get_by_role("button", name="一键生成 MCP 配置")
         field.fill("wrong")
@@ -1166,3 +1171,153 @@ def test_mcp_config_download(hub, tmp_path):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 pool.submit(asyncio.run, verify_connection()).result(timeout=30)
         browser.close()
+
+
+def test_workspace_skill(hub, tmp_path):
+    import ast, json
+    from pathlib import Path
+
+    c, users, keys, web, pid, api = hub
+    route = "/api/v1/skill/download"
+    assert c.post(route, headers=headers("invalid")).status_code == 401
+    assert (
+        c.post(
+            route, headers={**headers(keys[1]), "Origin": "https://another.invalid"}
+        ).status_code
+        == 400
+    )
+    response = c.post(route, headers=headers(keys[1]))
+    assert (
+        response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    )
+    report = tmp_path / "报告"
+    code = tmp_path / "代码"
+    for directory in (report, code):
+        (directory / ".git").mkdir(parents=True)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        assert all(
+            x.startswith(".agents/skills/findinghub/") and ".." not in x
+            for x in z.namelist()
+        )
+        assert all(
+            test_password.encode() not in z.read(x)
+            and keys[1].encode() not in z.read(x)
+            for x in z.namelist()
+        )
+        z.extractall(report)
+    directory = report / ".agents/skills/findinghub"
+    assert json.loads((directory / "config.json").read_text(encoding="utf8")) == dict(
+        user=users[1], origin=url
+    )
+    script = directory / "scripts/hub.py"
+    ast.parse(script.read_text(encoding="utf8"), feature_version=(3, 10))
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "USERPROFILE": str(tmp_path),
+        "PYTHONUTF8": "1",
+    }
+
+    def run(*args, body=None, fail=False, cwd=report):
+        command = [sys.executable, str(script), *args]
+        data = json.dumps(body or {})
+        if args[0] == "login":
+            command = [
+                sys.executable,
+                "-c",
+                "import sys,runpy,getpass;sys.argv=sys.argv[1:];sys.stdin.isatty=lambda:True;getpass.getpass=lambda prompt:sys.stdin.read();runpy.run_path(sys.argv[0],run_name='__main__')",
+                str(script),
+                "login",
+            ]
+            data = test_password
+        proc = subprocess.run(
+            command,
+            env=env,
+            cwd=cwd,
+            input=data,
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            timeout=30,
+        )
+        assert test_password not in proc.stdout + proc.stderr
+        assert bool(proc.returncode) == fail, proc.stderr
+        return proc.stderr if fail else json.loads(proc.stdout)
+
+    run("status", fail=True)
+    run("login")
+    run("status", cwd=code, fail=True)
+    second = run(
+        "call", "create_project", body=dict(name="第二份台账", idempotency_key=uid())
+    )["id"]
+    status = run("status")
+    assert status["user"] == users[1] and {pid, second} <= {
+        p["id"] for p in status["projects"]
+    }
+    run("call", "set_default_project", body=dict(project_id=pid, idempotency_key=uid()))
+    assert run("call", "get_project")["id"] == pid
+    assert run("--project", second, "call", "get_project")["id"] == second
+    (report / "sample.txt").write_text("sample", encoding="utf8")
+
+    def other(*args, **kw):
+        return run("--project", second, *args, **kw)
+
+    aid = other("upload", "sample.txt", "evidence.txt")["attachment_id"]
+    fid = other(
+        "call",
+        "create_finding",
+        body=dict(content="fixture", attachment_ids=[aid], idempotency_key=uid()),
+    )["id"]
+    assert other("call", "check_evidence", body=dict(finding_ids=[fid]))["ready"]
+    other("download", aid, "../escape.txt", fail=True)
+    other("download", aid, "download.txt")
+    assert (report / "download.txt").read_bytes() == b"sample"
+    job = other(
+        "call",
+        "export_findings",
+        body=dict(finding_ids=[fid], expected_versions={fid: 1}, idempotency_key=uid()),
+    )
+    for _ in range(20):
+        result = other("fetch", job["export_id"], "materials.zip")
+        if "saved" in result:
+            break
+        time.sleep(0.2)
+    with zipfile.ZipFile(report / "materials.zip") as z:
+        assert z.read("F-00001/evidence.txt") == b"sample"
+    assert other("call", "get_activity", body=dict(client="rest/FindingHub-Skill"))[
+        "items"
+    ]
+    run("logout")
+    run("status", fail=True)
+    provider = (
+        Path(os.environ.get("APPDATA", ""))
+        / "npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-skill-filesystem/lib/index.js"
+    )
+    if provider.is_file():
+        subprocess.run(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                """
+            import assert from 'node:assert/strict'
+            const {FileSystemSkillProvider}=await import(process.argv[1])
+            const [report,code]=process.argv.slice(2)
+            const {Context}=await import(new URL("../../cordis/lib/index.js",process.argv[1]))
+            const ctx=new Context()
+            const provider=new FileSystemSkillProvider(ctx,{signal:new AbortController().signal,invalidate(){}},{watch:false,dshHome:code,agentsHome:code})
+            for(const cwd of [code,report,code]){
+                const list=await provider.list({cwd})
+                assert.equal((list.candidates??list).some(s=>s.name==="findinghub"),cwd===report)
+            }
+            await provider.dispose()
+            await ctx.fiber.dispose()
+        """,
+                provider.as_uri(),
+                str(report),
+                str(code),
+            ],
+            env=env,
+            check=True,
+            timeout=20,
+        )
