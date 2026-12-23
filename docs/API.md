@@ -12,6 +12,7 @@
 |archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |search_findings|/api/v1/findings/search_findings|摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
+|find_duplicates|/api/v1/findings/find_duplicates|查询同项目未关联的候选，按正文、来源、标题和共同标签提供依据，默认20最多100。仅提示，需核对后再关联。只读。仅限授权范围|
 |get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
 |list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
 |list_attachments|/api/v1/findings/list_attachments|附件清单。只读。仅限授权范围|
@@ -63,3 +64,9 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 ## 并发与个人视图
 
 合并和关联时传入 expected_target_version 锁定对照记录版本，冲突后重新预览两条记录。save_view 新建时传 name 和 filters，覆盖时同时传 view_id 和 expected_version。filters 使用 search_findings 的条件，排除 project_id、limit 和 cursor。period 与 start、end 互斥，本周从项目当地周一开始。每个账号只能访问本项目内自己的视图。
+
+## 候选与重复审核
+
+`find_duplicates` 传入 project_id、finding_id 和可选的 limit，返回源记录 version、总数 total 以及候选 items。每项包含 id、number、title、version、reasons。优先按正文、来源、标题的匹配项数排序，再按共同标签数量和登记时间倒序排列。候选不会自动进入审核队列。
+
+`link_findings` 的 relation 可用 possible、related、recurrence、independent。同一对记录以双方最近一次判断为准。`search_findings` 设置 queue 为 duplicate 返回仍待审核的来源记录，`get_finding` 的 pending_duplicates 列出待核对的目标。current_relations 返回双方当前有效的判断，peer_id 指向另一条记录。原有 relations 字段保留该记录发出的关联。已归档或已合并的记录不能发起或接受新关联。

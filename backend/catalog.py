@@ -91,6 +91,11 @@ register(
     "摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
     "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?",
 )
+register(
+    "find_duplicates",
+    "查询同项目未关联的候选，按正文、来源、标题和共同标签提供依据，默认20最多100。仅提示，需核对后再关联",
+    "finding_id limit?",
+)
 for n, d in [
     ("get_finding", "详情与历史"),
     ("list_discoveries", "原始贡献"),
@@ -207,6 +212,8 @@ def output_schema(name):
     fields = "id version"
     if name.startswith(("list_", "batch_")) or name == "get_activity":
         fields = "items"
+    if name == "find_duplicates":
+        fields = "items total version"
     if name == "search_findings":
         fields = "items total next_cursor start end timezone"
     if name == "save_view":
@@ -224,7 +231,7 @@ def output_schema(name):
     ]:
         fields += " name archived timezone members convention"
     if name == "get_finding":
-        fields += " title content metadata tags discoveries relations attachments revisions retests reports report_history missing"
+        fields += " title content metadata tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history missing"
     if name == "get_report":
         fields += " name owner purpose items history cancelled"
     if name.endswith("_finding") or name in [
@@ -258,7 +265,7 @@ def output_schema(name):
             return "boolean"
         if (
             k
-            in "items missing tags discoveries relations attachments revisions retests reports report_history history".split()
+            in "items missing tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history history".split()
         ):
             return "array"
         if k in "metadata members trend filters".split():

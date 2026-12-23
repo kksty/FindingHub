@@ -156,7 +156,7 @@ def load(
                 "reports": "purpose cancelled",
                 "report_items": "finding_id status",
                 "discoveries": "source_ref submitted_by discovered_by",
-                "relations": "relation",
+                "relations": "relation target_id time",
                 "retests": "time",
             }
             if name in fields:

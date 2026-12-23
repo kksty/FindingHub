@@ -108,7 +108,99 @@ def schedule(p, f):
     return schedules(p).get(f["id"], "unscheduled")
 
 
+def active(f):
+    return f and not f["archived"] and not f["merged_into"]
+
+
+def decisions(fs):
+    # The most recent decision on the pair supersedes a suggestion in either direction.
+    latest = {}
+    for src in fs.values():
+        if not active(src):
+            continue
+        for r in src["relations"]:
+            if not active(fs.get(r["target_id"])):
+                continue
+            key = frozenset((src["id"], r["target_id"]))
+            if key not in latest or latest[key][1]["time"] < r["time"]:
+                latest[key] = (src["id"], r)
+    return latest
+
+
+def pending_pairs(fs):
+    pending = {}
+    for source, r in decisions(fs).values():
+        if r["relation"] == "possible":
+            pending.setdefault(source, []).append(r)
+    return pending
+
+
+def find_duplicates(fs, a):
+    source = get(fs, a["finding_id"])
+    check(active(source), "inactive_finding", 409)
+    limit = a.get("limit", 20)
+    check(1 <= limit <= 100)
+    decided = decisions(fs)
+
+    def normal(text):
+        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+    def refs(f):
+        return {
+            d["source_ref"].strip() for d in f["discoveries"] if d.get("source_ref")
+        }
+
+    sources = refs(source) - {""}
+    tags = set(source["tags"]) - {""}
+    title = normal(source["title"])
+    body = source["content"].strip()
+    results = []
+    for f in fs.values():
+        if (
+            not active(f)
+            or source["id"] == f["id"]
+            or frozenset((source["id"], f["id"])) in decided
+        ):
+            continue
+        reasons = []
+        if body and body == f["content"].strip():
+            reasons.append("正文相同")
+        if sources & refs(f):
+            reasons.append("来源相同")
+        if (
+            title
+            and source["title"] != source["number"]
+            and f["title"] != f["number"]
+            and title == normal(f["title"])
+        ):
+            reasons.append("标题相同")
+        shared = sorted(tags.intersection(f["tags"]))
+        if shared:
+            reasons.append("共同标签 · " + "、".join(shared[:3]))
+        if reasons:
+            rank = (len(reasons) - bool(shared), len(shared), f["created_at"], f["id"])
+            results.append(
+                (
+                    rank,
+                    dict(
+                        **pack(f, "id", "number", "title", "version"), reasons=reasons
+                    ),
+                )
+            )
+    results.sort(key=lambda pair: pair[0], reverse=True)
+    return dict(
+        items=[item for _, item in results[:limit]],
+        total=len(results),
+        version=source["version"],
+    )
+
+
 def search(p, a, user, counts=None):
+    pending = (
+        pending_pairs(p["findings"])
+        if counts is not None or a.get("queue") == "duplicate"
+        else {}
+    )
     by_finding = schedules(p)
     bounds = {}
     if a.get("period"):
@@ -196,7 +288,7 @@ def search(p, a, user, counts=None):
         queues = dict(
             claimed=f["assignee"] == user,
             review=status == "drafted",
-            duplicate=any(x["relation"] == "possible" for x in f["relations"]),
+            duplicate=f["id"] in pending,
             due=deadline and current <= deadline < soon and not f.get("notified_at"),
             overdue=deadline and deadline < current and not f.get("notified_at"),
             retest=f["retest_pending"]
@@ -308,8 +400,23 @@ def finding(p, n, a, user, lead):
         fid = a["finding_id"]
         f = get(fs, fid)
         if n == "get_finding":
+            current = [
+                {
+                    **relation,
+                    "source_id": source,
+                    "peer_id": next(key for key in pair if key != fid),
+                }
+                for pair, (source, relation) in decisions(fs).items()
+                if fid in pair
+            ]
             return dict(
                 **f,
+                current_relations=current,
+                pending_duplicates=[
+                    r
+                    for r in current
+                    if r["source_id"] == fid and r["relation"] == "possible"
+                ],
                 merged_sources=[
                     pack(x, "id", "number", "discoveries", "attachment_ids")
                     for x in fs.values()
@@ -454,13 +561,14 @@ def finding(p, n, a, user, lead):
                 version=target["version"],
             )
         check(not f["merged_into"] and not target["merged_into"], "already_merged", 409)
+        check(active(f) and active(target), "inactive_finding", 409)
         if n == "merge_findings":
             check(
-                not target["merged_into"]
-                and not f["merged_into"]
-                and not any(x["merged_into"] == fid for x in fs.values())
-                and schedule(p, f) in ["unscheduled", "delivered"]
+                not any(x["merged_into"] == fid for x in fs.values()),
+                "has_merged_sources",
+                409,
             )
+            check(schedule(p, f) in ["unscheduled", "delivered"], "scheduled", 409)
             if a.get("dry_run"):
                 return dict(
                     source=fid,

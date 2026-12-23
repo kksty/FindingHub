@@ -68,8 +68,8 @@ function stamp(value: string) {
       <template v-for="x in finding.revisions"
         ><div v-if="selected === x.version">
           <div class="bar">
-            <b>{{ x.title }}</b
-            ><small>附件 {{ x.attachment_ids.length }} 个</small
+            <b>{{ x.title }}</b><small
+              >附件 {{ x.attachment_ids.length }} 个</small
             ><el-button
               v-if="lead && write && selected !== finding.version"
               @click="emit('restore', selected)"
@@ -107,25 +107,34 @@ function stamp(value: string) {
       </div>
       <div v-for="d in finding.discoveries" :key="d.id">
         <div class="bar">
-          <b>{{ d.source_ref || "未填写来源" }}</b
-          >发现者 {{ d.discovered_by || "未填写" }} · {{ d.submitted_by }} 提交
+          <b>{{ d.source_ref || "未填写来源" }}</b>发现者
+          {{ d.discovered_by || "未填写" }} · {{ d.submitted_by }} 提交
           <small>{{ stamp(d.time) }}</small>
         </div>
         <pre>{{ d.content || "仅附件" }}</pre>
       </div>
     </el-collapse-item>
     <el-collapse-item title="关联与合并来源">
-      <p v-if="!finding.relations.length && !finding.merged_sources.length">
+      <p
+        v-if="
+          !finding.current_relations.length &&
+          !finding.merged_sources.length &&
+          !finding.merged_into
+        "
+      >
         暂无关联
       </p>
-      <div v-for="r in finding.relations" class="person">
-        <b>{{ relations[r.relation] }}</b
-        >{{ r.reason }}
-        <el-button @click="emit('compare', r.target_id)">并排查看</el-button>
+      <el-button
+        v-if="finding.merged_into"
+        @click="emit('open', finding.merged_into)"
+        >查看合并后的主记录</el-button
+      >
+      <div v-for="r in finding.current_relations" class="person">
+        <b>{{ relations[r.relation] }}</b>{{ r.reason }}
+        <el-button @click="emit('compare', r.peer_id)">并排查看</el-button>
       </div>
       <div v-for="s in finding.merged_sources" class="person">
-        <b>{{ s.number }}</b
-        >{{ s.discoveries.length }} 条原始贡献 ·
+        <b>{{ s.number }}</b>{{ s.discoveries.length }} 条原始贡献 ·
         {{ s.attachment_ids.length }} 份附件
         <el-button @click="emit('open', s.id)">查看原记录</el-button>
       </div>
@@ -133,8 +142,7 @@ function stamp(value: string) {
     <el-collapse-item title="写作批次">
       <p v-if="!finding.report_history.length">尚未加入批次</p>
       <div v-for="r in finding.report_history" class="person">
-        <b>{{ r.name }}</b
-        >v{{ r.revision }} · {{ r.owner }} ·
+        <b>{{ r.name }}</b>v{{ r.revision }} · {{ r.owner }} ·
         {{
           r.cancelled && r.status !== "delivered" ? "已取消" : states[r.status]
         }}
@@ -146,8 +154,7 @@ function stamp(value: string) {
       <p v-if="!finding.retests.length">暂无复测</p>
       <div v-for="r in finding.retests">
         <div class="bar">
-          <b>{{ r.conclusion }}</b
-          >{{ r.user }} · {{ stamp(r.time) }} ·
+          <b>{{ r.conclusion }}</b>{{ r.user }} · {{ stamp(r.time) }} ·
           {{ r.evidence?.length || 0 }} 份证据
         </div>
         <pre v-if="r.notes">{{ r.notes }}</pre>
@@ -158,8 +165,9 @@ function stamp(value: string) {
     </el-collapse-item>
     <el-collapse-item title="操作时间线"
       ><div class="person" v-for="x in activity" :key="x.id">
-        <small>{{ stamp(x.time) }}</small
-        ><b>{{ actions[x.action] || x.action }}</b
+        <small>{{ stamp(x.time) }}</small><b>{{
+          actions[x.action] || x.action
+        }}</b
         >{{ x.user }} · {{ x.client }} ·
         {{ x.result === "ok" ? "成功" : x.result }}
       </div></el-collapse-item

@@ -240,6 +240,8 @@ async function api(n: string, a: any = {}, write = false) {
           conflicting_range: "相对时间和具体日期不能同时使用",
           scheduled: "记录已安排",
           path_collision: "附件路径重复或冲突",
+          inactive_finding: "归档或已合并的记录不能参与对比处理",
+          has_merged_sources: "这条记录已是主记录，请先核对合并来源",
           already_merged: "该记录已合并，请刷新",
           password_length: "密码长度应为 8 到 256 位",
           invalid: "请检查输入内容",
@@ -545,7 +547,7 @@ async function bulk(n: string) {
 async function link(n: string) {
   const f = detail.value,
     target_id = compare.value.id,
-    reason = prompt("处理理由");
+    reason = prompt("处理理由")?.trim();
   if (!reason) return;
   const args = {
     finding_id: f.id,
@@ -558,7 +560,10 @@ async function link(n: string) {
     const r = await api(n, { ...args, dry_run: true }, true);
     if (
       confirm(
-        "合并后保留 " +
+        f.number +
+          " 将归入 " +
+          compare.value.number +
+          "。保留原记录的 " +
           r.contributions +
           " 条贡献和 " +
           r.attachments.length +
@@ -737,22 +742,41 @@ const comparing = ref(false),
   candidates = ref<any[]>([]),
   compareCursor = ref<string>(),
   compareQuery = ref("");
+const suggested = ref(false),
+  candidateTotal = ref(0),
+  checking = ref(false);
+let lookup = 0;
 async function searchCompare(more = false) {
   const id = detail.value.id;
+  const seq = ++lookup;
+  checking.value = false;
+  suggested.value = false;
   const result = await api("search_findings", {
     keyword: compareQuery.value,
     cursor: more ? compareCursor.value : undefined,
   });
-  if (id !== detail.value?.id) return;
+  if (seq !== lookup || id !== detail.value?.id) return;
   candidates.value = [
     ...(more ? candidates.value : []),
     ...result.items.filter((x) => x.id !== id),
   ];
   compareCursor.value = result.next_cursor;
 }
+const pairDecision = computed(() =>
+  detail.value?.current_relations.find(
+    (r: any) => r.peer_id === compare.value?.id,
+  ),
+);
+const decisions: Record<string, string> = {
+  recurrence: "复发",
+  possible: "疑似重复",
+  related: "相关",
+  independent: "保持独立",
+};
 async function compareWith(id: string) {
+  const source = detail.value;
   const f = await api("get_finding", { finding_id: id });
-  if (detail.value && f.id !== detail.value.id) {
+  if (source && detail.value === source && f.id !== source.id) {
     compare.value = f;
     comparing.value = false;
   }
@@ -760,7 +784,30 @@ async function compareWith(id: string) {
 async function chooseCompare() {
   comparing.value = true;
   compareQuery.value = "";
-  await searchCompare();
+  const current = detail.value;
+  if (current.archived || current.merged_into) return searchCompare();
+  const seq = ++lookup;
+  checking.value = true;
+  suggested.value = true;
+  compareCursor.value = undefined;
+  candidates.value = [];
+  try {
+    const result = await api("find_duplicates", {
+      finding_id: current.id,
+      limit: 100,
+    });
+    if (seq !== lookup || current !== detail.value) return;
+    if (current.version !== result.version)
+      throw Error("记录已变化，请重新打开");
+    candidates.value = result.items;
+    candidateTotal.value = result.total;
+  } finally {
+    if (seq === lookup) checking.value = false;
+  }
+}
+async function undoMerge() {
+  const reason = prompt("请填写撤销合并的理由")?.trim();
+  if (reason) await act("undo_merge", detail.value, { reason });
 }
 async function restoreRevision(revision: number) {
   if (confirm("将以所选版本的正文和附件创建新修订，确认恢复？"))
@@ -1230,8 +1277,8 @@ const confirm = window.confirm.bind(window),
         >
       </form>
       <div class="person" v-for="v in viewList" :key="v.id">
-        <b>{{ v.name }}</b
-        ><el-button link type="primary" @click="useView(v)">打开</el-button
+        <b>{{ v.name }}</b><el-button link type="primary" @click="useView(v)"
+          >打开</el-button
         ><el-button
           link
           @click="
@@ -1352,9 +1399,7 @@ const confirm = window.confirm.bind(window),
             "
             >复测</el-button
           >
-          <el-button
-            v-if="lead && detail.merged_into"
-            @click="act('undo_merge', detail, { reason: prompt('理由') })"
+          <el-button v-if="lead && detail.merged_into" @click="undoMerge"
             >撤销合并</el-button
           >
         </div>
@@ -1384,9 +1429,7 @@ const confirm = window.confirm.bind(window),
             >关闭对比</el-button
           >
           <el-button
-            v-for="x in detail.relations.filter(
-              (x) => x.relation === 'possible',
-            )"
+            v-for="x in detail.pending_duplicates"
             @click="compareWith(x.target_id)"
             >查看疑似重复 · {{ x.reason }}</el-button
           >
@@ -1401,20 +1444,46 @@ const confirm = window.confirm.bind(window),
             /><el-button @click="searchCompare()">查找</el-button
             ><el-button @click="comparing = false">取消</el-button>
           </div>
+          <p v-if="checking">正在查找候选…</p>
+          <p v-else-if="suggested">
+            {{
+              candidateTotal
+                ? "找到 " +
+                  candidateTotal +
+                  " 条未关联候选，显示 " +
+                  candidates.length +
+                  " 条。请核对原文和证据。"
+                : "没有未关联的候选。可按编号或关键词查找。"
+            }}
+            <el-button
+              link
+              @click="
+                compareQuery = '';
+                searchCompare();
+              "
+              >浏览全部</el-button
+            >
+          </p>
           <div class="compare-list">
-            <p v-if="!candidates.length">没有其他匹配的漏洞</p>
+            <p v-if="!suggested && !candidates.length">没有其他匹配的漏洞</p>
             <button
               type="button"
               v-for="x in candidates"
               @click="compareWith(x.id)"
             >
               {{ x.number }} · {{ x.title }}
+              <small v-if="x.reasons">{{ x.reasons.join(" / ") }}</small>
             </button>
             <el-button v-if="compareCursor" @click="searchCompare(true)"
               >加载更多</el-button
             >
           </div>
         </div>
+        <p v-if="pairDecision">
+          当前判断 · {{ decisions[pairDecision.relation] }}　{{
+            pairDecision.reason
+          }}
+        </p>
         <div class="pair">
           <div v-for="f in [detail, compare].filter(Boolean)" :key="f.id">
             <b v-if="compare">{{ f.number }} · {{ f.title }}</b
@@ -1423,24 +1492,42 @@ const confirm = window.confirm.bind(window),
               {{ f.attachments.length }} 个附件</small
             >
             <pre>{{ f.content || "仅附件" }}</pre>
+            <template v-if="compare">
+              <details v-for="d in f.discoveries" class="evidence">
+                <summary>
+                  {{ d.source_ref || "未填来源" }} ·
+                  {{ d.discovered_by || d.submitted_by }}
+                </summary>
+                <pre>{{ d.content || "仅附件" }}</pre>
+              </details>
+              <button
+                type="button"
+                class="evidence"
+                v-for="b in f.attachments"
+                @click="viewFile(b)"
+              >
+                预览 · {{ b.path }}
+              </button>
+              <small v-if="f.missing.length"
+                >缺失 {{ f.missing.join("、") }}</small
+              >
+            </template>
           </div>
         </div>
         <div
           v-if="
-            compare && canWrite && !detail.merged_into && !compare.merged_into
+            compare &&
+            canWrite &&
+            !detail.archived &&
+            !compare.archived &&
+            !detail.merged_into &&
+            !compare.merged_into
           "
           class="bar"
         >
-          <el-button
-            v-for="(v, k) in {
-              recurrence: '复发',
-              possible: '疑似重复',
-              related: '相关',
-              independent: '保持独立',
-            }"
-            @click="link(k)"
-            >{{ v }}</el-button
-          >
+          <el-button v-for="(v, k) in decisions" @click="link(k)">{{
+            v
+          }}</el-button>
           <el-button v-if="lead" @click="link('merge_findings')"
             >合并至 {{ compare.number }}</el-button
           >

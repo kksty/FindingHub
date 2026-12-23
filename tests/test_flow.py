@@ -310,10 +310,14 @@ def test_browser(hub, tmp_path):
         page.get_by_text("虚构资料").first.click()
         page.get_by_text("<script>example</script>", exact=True).first.wait_for()
         page.get_by_text("对比其他记录", exact=True).click()
+        page.get_by_text("浏览全部", exact=True).wait_for()
         page.get_by_placeholder("输入编号或标题").fill(cross["number"])
         page.get_by_role("button", name="查找", exact=True).click()
         page.locator(".compare-list button").filter(has_text="跨入口更新").click()
-        page.locator(".pair").get_by_text("cross", exact=True).wait_for()
+        page.locator(".pair > div > pre").filter(has_text="cross").wait_for()
+        page.locator(".pair button").filter(has_text="demo 1.txt").click()
+        page.get_by_text("example fixture", exact=True).wait_for()
+        page.keyboard.press("Escape")
         page.get_by_text("关闭对比", exact=True).click()
         page.get_by_text("原始贡献", exact=False).first.click()
         page.get_by_text("补充来源", exact=True).click()
@@ -685,3 +689,57 @@ def test_private_views(hub):
     api("delete_view", code=409, **args)
     api("delete_view", view_id=view["id"], expected_version=2)
     assert not api("list_views")["items"]
+
+
+def test_duplicate_review(hub):
+    c, users, keys, web, pid, api = hub
+    data = dict(
+        title="订单核对",
+        content="虚构原文 " + uid(),
+        tags=["订单核对"],
+        source_ref=uid(),
+    )
+    x, y = [api("create_finding", k, **data)["id"] for k in keys[:2]]
+    z = api("create_finding", content="other", tags=data["tags"])["id"]
+    result = asyncio.run(
+        remote(keys[0], "find_duplicates", project_id=pid, finding_id=x)
+    )
+    assert result["items"][0]["id"] == y and len(result["items"][0]["reasons"]) == 4
+    assert result["items"][1]["id"] == z
+    api("find_duplicates", keys[2], 404, finding_id=x)
+    args = dict(
+        finding_id=x,
+        target_id=y,
+        expected_version=1,
+        expected_target_version=1,
+        reason="对照",
+    )
+    before = api("get_statistics")["duplicate"]
+    api("link_findings", keys[1], relation="possible", **args)
+    assert api("get_statistics")["duplicate"] == before + 1
+    assert api("get_finding", finding_id=x)["pending_duplicates"][0]["target_id"] == y
+    assert api("search_findings", queue="duplicate")["total"] == before + 1
+    api(
+        "link_findings",
+        finding_id=y,
+        target_id=x,
+        expected_version=1,
+        expected_target_version=2,
+        relation="independent",
+        reason="不同范围",
+    )
+    assert api("get_statistics")["duplicate"] == before
+    reviewed = api("get_finding", finding_id=x)
+    assert not reviewed["pending_duplicates"]
+    assert reviewed["current_relations"][0]["relation"] == "independent"
+    assert y not in [r["id"] for r in api("find_duplicates", finding_id=x)["items"]]
+    api("archive_finding", finding_id=z, expected_version=1)
+    api(
+        "merge_findings",
+        code=409,
+        finding_id=x,
+        target_id=z,
+        expected_version=2,
+        reason="test",
+        confirm=True,
+    )

@@ -14,6 +14,7 @@ from .service import (
     auth,
     check,
     finding,
+    find_duplicates,
     maximum,
     now,
     pack,
@@ -83,7 +84,7 @@ def _execute(n, args, key, client):
                 p = fetch(
                     s,
                     row,
-                    keyword=a.get("keyword", ""),
+                    keyword=n == "find_duplicates" or a.get("keyword", ""),
                     only_members=private_view
                     or n.endswith("_project")
                     or n == "get_activity",
@@ -94,6 +95,7 @@ def _execute(n, args, key, client):
                     summary=n
                     in (
                         "search_findings",
+                        "find_duplicates",
                         "get_statistics",
                         "get_activity",
                         "get_project",
@@ -190,6 +192,8 @@ def _execute(n, args, key, client):
                 )
             elif private_view:
                 out = manage(s, n, user, a)
+            elif n == "find_duplicates":
+                out = find_duplicates(p["findings"], a)
             elif n == "search_findings":
                 out = search(p, a, user)
             elif n == "get_statistics":

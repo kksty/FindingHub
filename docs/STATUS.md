@@ -1,11 +1,11 @@
 # v1 验收记录
 
-在安装依赖后运行 `python verify.py`。本地采用 Python 3.14、Node 26、Chrome、PostgreSQL 17。测试使用独立容器、临时文件和虚构材料。14 个集成测试按场景合并验收项，另有迁移、导出恢复及备份对照检查。
+在安装依赖后运行 `python verify.py`。本地采用 Python 3.14、Node 26、Chrome、PostgreSQL 17。测试使用独立容器、临时文件和虚构材料。15 个集成测试按场景合并验收项，另有迁移、导出恢复及备份对照检查。
 
 | 编号 | 可复现检查 | 结果与范围 |
 |---|---|---|
 | T01 | verify.py、Compose 健康检查 | 冷启动、重复迁移及把含测试数据的旧版项目升级到 003，项目结构和内容对照一致 |
-| T02 | test_story、test_dsh | 官方 Python SDK 1.30.0 协商 2025-11-25，发现 47 个工具，DSH 注册带前缀的工具 |
+| T02 | test_story、test_dsh | 官方 Python SDK 1.30.0 协商 2025-11-25，发现 48 个工具，DSH 注册带前缀的工具 |
 | T03 | test_story | 从 8 条虚构资料选择后 5 条，检索、审计及 ZIP 不含排除片段。裁剪由客户端完成 |
 | T04 | test_story | 重试返回相同回执，变更参数冲突 |
 | T05 | test_race | 两用户并发认领仅一次成功，旧版写入拒绝 |
@@ -24,6 +24,7 @@
 | T18 | test_boundaries、test_batches | 通报与常规排期分离，复测可多次追加，批次可退回及取消 |
 | T19 | test_markdown_refs_and_versions、test_merge_preview_conflict | 引用式插图、手工缺件、恢复旧版、合并目标并发修改 |
 | T20 | test_private_views、test_web_team | 个人视图跨刷新、成员隔离、版本冲突、项目时区筛选 |
+| T21 | test_duplicate_review | 候选依据排序、跨成员审核、反向排除、归档保护与项目权限 |
 
 ## 边界
 
