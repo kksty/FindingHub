@@ -52,6 +52,26 @@ try:
         run(*migrate)
         run(python, "-m", "pytest", "-qs")
         run(*migrate)
+        from backend.jobs import process, jobs
+        from backend.db import now, engine
+        from sqlalchemy import select, update
+
+        # Persist a worker lease left by an interrupted process. A new process must resume it.
+        with engine.begin() as conn:
+            job = conn.execute(select(jobs)).first()
+            job_state = job.payload
+            job_state.update(status="running", lease_until=now(-1), progress=5)
+            conn.execute(
+                update(jobs).where(jobs.c.key == job.key).values(payload=job_state)
+            )
+        assert process()
+        with engine.begin() as conn:
+            assert (
+                conn.scalar(select(jobs.c.payload).where(jobs.c.key == job.key))[
+                    "status"
+                ]
+                == "ready"
+            )
         run(*db, "pg_dump", "-U", "postgres", "-Fc", "-f", "/tmp/hub.dump", "postgres")
         run(*db, "createdb", "-U", "postgres", "restored")
         run(
@@ -59,8 +79,8 @@ try:
         )
 
         from backend.repository import load
-        from backend.db import engine, Project
-        from sqlalchemy import create_engine, select
+        from backend.db import Project
+        from sqlalchemy import create_engine
 
         def projects(name):
             db_engine = create_engine(engine.url.set(database=name))

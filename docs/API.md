@@ -36,7 +36,7 @@
 |complete_upload|/api/v1/uploads/complete_upload|核对摘要并取得附件编号。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |prepare_download|/api/v1/uploads/prepare_download|申请短期同源下载地址，下载仍需认证。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |export_findings|/api/v1/exports/export_findings|打包选中原件，不改变交付状态。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|get_export|/api/v1/exports/get_export|查看清单和短期同源下载地址，下载仍需认证。只读。仅限授权范围|
+|get_export|/api/v1/exports/get_export|轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证。只读。仅限授权范围|
 |create_report|/api/v1/reports/create_report|按当前版本原子组批，regular 为常规。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |list_reports|/api/v1/reports/list_reports|列出报告批次。只读。仅限授权范围|
 |get_report|/api/v1/reports/get_report|查固定版本和条目。只读。仅限授权范围|
@@ -47,5 +47,8 @@
 |export_report|/api/v1/reports/export_report|按批次快照打包，不改变交付。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
 |get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|
+|batch_manage_findings|/api/v1/findings/batch_manage_findings|原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 
-控制面仅 Web 令牌可调用 /api/v1/control/{op}。操作包括 create_user、disable、issue、tokens、revoke 和 member。上传及下载使用服务端给出的 /transfer/ 相对地址，票据有效期十分钟。
+POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、issue、tokens、revoke、logout、member。新建用户可传 user 和 password。
+
+附件按服务端返回的 /transfer/ 相对路径传输，票据有效期十分钟。get_export 状态为 queued 或 running 时继续轮询，ready 时检查 missing 并下载，failed 时保留原业务状态。

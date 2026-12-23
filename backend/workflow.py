@@ -42,6 +42,7 @@ def report(p, n, a, user, lead):
             ]
         )
     if n == "create_report":
+        check(a["name"].strip() and a.get("round", 1) > 0)
         owner = a.get("owner", user)
         require((owner == user or lead) and get(p["members"], owner) != "reader")
         rid = uid()
@@ -116,6 +117,10 @@ def report(p, n, a, user, lead):
             ]
         stages = ["planned", "drafted", "reviewed", "delivered"]
         for c in changes:
+            check(
+                set(c) <= {"finding_id", "status", "refresh"}
+                and ("status" in c or c.get("refresh") is True)
+            )
             i = get(byid, c["finding_id"])
             old = i["status"]
             check(old != "delivered")
@@ -159,7 +164,7 @@ def ticket(p, b, user, kind):
     )
 
 
-def bundle(p, rows, output=False):
+def bundle(p, rows, output=False, progress=None):
     check(0 < len(rows) <= 100)
     manifest = dict(schema_version=1, items=[], missing=[])
     buffer = output or io.BytesIO()
@@ -203,6 +208,8 @@ def bundle(p, rows, output=False):
                     with z.open(folder + b["path"], "w") as dest:
                         store.copy(b, dest)
             manifest["missing"] += entry["missing"]
+            if progress:
+                progress(int(len(manifest["items"]) * 99 / len(rows)))
         if output:
             z.writestr(
                 "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2)

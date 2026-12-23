@@ -103,7 +103,10 @@ async def remote(k, n, **a):
 def test_story(hub, tmp_path):
     c, users, (a, b, other), web, pid, api = hub
     rows = []
-    for j in range(3, 8):
+    mixed = [
+        "local-private-" + str(i) if i < 3 else f"订单 Sample {i}" for i in range(8)
+    ]
+    for j, fragment in list(enumerate(mixed))[3:]:
         raw = f"image{j}".encode()
         path = "插图/示例 1.png"
         up = api(
@@ -117,7 +120,8 @@ def test_story(hub, tmp_path):
         assert c.put(up["url"], content=raw).status_code == 404
         aid = api("complete_upload", attachment_id=up["attachment_id"])["attachment_id"]
         data = dict(
-            content=f"订单 Sample {j} ![]({path})",
+            content=f"{fragment} ![]({path})",
+            source_ref=f"fixture#{j + 1}",
             attachment_ids=[aid],
             idempotency_key=str(j),
         )
@@ -158,18 +162,26 @@ def test_story(hub, tmp_path):
         remote(a, "get_export", project_id=pid, export_id=job["export_id"])
     )
     for _ in range(100):
-        if info["status"] != "queued":
+        if info["status"] not in ("queued", "running"):
             break
         time.sleep(0.1)
         info = api("get_export", export_id=job["export_id"])
     assert info["status"] == "ready", info
     assert c.get(info["url"], headers=headers(other)).status_code == 403
     z = zipfile.ZipFile(io.BytesIO(c.get(info["url"], headers=headers(a)).content))
+    assert not api("search_findings", keyword="local-private-")["total"]
+    assert all(b"local-private-" not in z.read(name) for name in z.namelist())
+    assert "local-private-" not in str(api("get_activity"))
     for j in [2, 3]:
         assert z.read(f"F-0000{j}/" + path) == f"image{j + 2}".encode()
         assert b"Sample" in z.read(f"F-0000{j}/content.md")
     assert api("search_findings", mine=True, unclaimed=True)["total"] == 2
     assert api("get_report", report_id=rid)["version"] == 1
+    failed = subprocess.run([sys.executable, "-c", "raise SystemExit(1)"])
+    assert (
+        failed.returncode
+        and api("get_report", report_id=rid)["items"][0]["status"] == "planned"
+    )
     (tmp_path / "draft.txt").write_bytes(z.read("F-00002/content.md"))
     for i, st in enumerate(["drafted", "reviewed", "delivered"], 1):
         assert api("get_statistics")["delivered"] == 0
@@ -182,6 +194,12 @@ def test_story(hub, tmp_path):
         )
     assert api("get_statistics")["delivered"] == 2
     api("get_statistics", other, 404)
+    api("get_finding", other, 404, finding_id=rows[1])
+    api("list_revisions", other, 404, finding_id=rows[1])
+    api("prepare_download", other, 404, attachment_id=aid)
+    api("get_report", other, 404, report_id=rid)
+    api("search_findings", other, 404)
+    api("get_activity", other, 404)
     api("get_export", other, 404, export_id=job["export_id"])
     api(
         "prepare_upload", code=400, path="../a", size=2, media_type="x", sha256="a" * 64
@@ -235,6 +253,18 @@ def test_browser(hub):
     import sys
 
     c, users, keys, web, pid, api = hub
+    cross = api("create_finding", content="cross", title="跨入口旧标题")
+    asyncio.run(
+        remote(
+            keys[0],
+            "update_finding",
+            project_id=pid,
+            finding_id=cross["id"],
+            expected_version=1,
+            title="跨入口更新",
+            idempotency_key=uid(),
+        )
+    )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             channel="chrome"
@@ -248,7 +278,8 @@ def test_browser(hub):
         page.get_by_text("使用 Web 令牌").click()
         page.get_by_placeholder("Web 访问令牌").fill(web)
         page.get_by_role("button", name="登录", exact=True).click()
-        page.get_by_text("新增记录").click()
+        page.get_by_text("跨入口更新", exact=True).first.wait_for()
+        page.get_by_role("button", name="登记漏洞").click()
         page.get_by_placeholder("标题（可选）").fill("虚构资料")
         page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
         page.get_by_text("保存记录").click()
@@ -477,7 +508,7 @@ def test_web_team(hub, tmp_path):
         name = "研发中心" + uid()[:4]
         page.get_by_placeholder("项目名称").fill(name)
         page.get_by_text("创建项目", exact=True).click()
-        page.get_by_text("新增记录").wait_for()
+        page.get_by_text("登记漏洞").wait_for()
         page.locator("nav button").last.click()
         page.get_by_role("tab", name="用户管理").click()
         page.get_by_text("新建用户", exact=True).first.click()
@@ -491,12 +522,17 @@ def test_web_team(hub, tmp_path):
         page.get_by_text("添加成员").click()
         page.locator(".person").filter(has_text=username).first.wait_for()
         second = login(username, pw)
-        second.get_by_text("新增记录").click()
+        second.get_by_role("button", name="登记漏洞").click()
         second.get_by_placeholder("标题（可选）").fill("订单资料复核")
         second.get_by_placeholder("只提交已选片段").fill("example")
         second.get_by_text("保存记录").click()
         second.get_by_text("订单资料复核", exact=True).first.wait_for()
         page.locator("nav button").first.click()
+        page.get_by_text("订单资料复核", exact=True).first.wait_for()
+        page.locator(".el-table").get_by_text("未安排", exact=True).first.wait_for()
+        page.locator("section button").first.click()
+        page.get_by_text("订单资料复核", exact=True).first.wait_for()
+        page.reload()
         page.get_by_text("订单资料复核", exact=True).first.wait_for()
         if os.getenv("QA_SCREENSHOT"):
             page.screenshot(path="data/dashboard.png")

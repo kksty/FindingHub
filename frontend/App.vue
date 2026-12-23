@@ -63,7 +63,7 @@ const purposes: any = {
 };
 
 const queues = {
-  unscheduled: "未安排",
+  unscheduled: "未安排写作",
   claimed: "我认领的",
   review: "待审核",
   duplicate: "疑似重复",
@@ -285,7 +285,9 @@ const ids = computed(() => selected.value.map((x) => x.id));
 function edit(f?: any) {
   files.value = [];
   draft.value = {
-    remediation: f?.remediation || undefined,
+    notified_at: f?.notified_at,
+    source_ref: "",
+    discovered_by: "",
     retest_pending: f?.retest_pending ?? f?.tags.includes("待复测"),
     title: f?.title || "",
     content: f?.content || "",
@@ -322,7 +324,13 @@ async function save() {
     {
       finding_id: d.id,
       expected_version: d.version,
-      remediation: d.remediation,
+      notified_at: d.notified_at
+        ? new Date(d.notified_at).toISOString()
+        : undefined,
+      clear_deadline: d.id && !d.deadline ? true : undefined,
+      clear_notified_at: d.id && !d.notified_at ? true : undefined,
+      source_ref: d.source_ref || undefined,
+      discovered_by: d.discovered_by || undefined,
       retest_pending: d.retest_pending,
       title: d.title,
       content: d.content,
@@ -395,17 +403,23 @@ async function link(n: string) {
       await act(n, f, { target_id, reason, confirm: true });
   } else await act("link_findings", f, { target_id, reason, relation: n });
 }
+const exportProgress = ref<number>();
 async function download(n: string, args: any, name = "FindingHub.zip") {
   let r = await api(n, args, true);
   if (r.export_id) {
     const export_id = r.export_id;
-    for (let i = 0; i < 240; i++) {
-      r = await api("get_export", { export_id });
-      if (r.status === "ready") break;
-      if (r.status === "failed") throw Error("导出失败，请检查附件");
-      await new Promise((done) => setTimeout(done, 500));
+    try {
+      for (let i = 0; i < 240; i++) {
+        r = await api("get_export", { export_id });
+        exportProgress.value = r.progress;
+        if (r.status === "ready") break;
+        if (r.status === "failed") throw Error("导出失败，请检查附件");
+        await new Promise((done) => setTimeout(done, 500));
+      }
+      if (!r.url) throw Error("任务仍在处理，请稍后重试");
+    } finally {
+      exportProgress.value = undefined;
     }
-    if (!r.url) throw Error("任务仍在处理，请稍后重试");
   }
   if (r.missing?.length) ElMessage.warning("缺少 " + r.missing.join("、"));
   const res = await fetch(r.url, { headers: auth() });
@@ -416,16 +430,56 @@ async function download(n: string, args: any, name = "FindingHub.zip") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-async function batch() {
-  const name = prompt("新批次名称");
-  if (!name) return;
-  const round=selected.value.some(x=>x.report_status==="delivered")&&purpose.value==="regular"?Number(prompt("新轮次","2")):1;
+const batchForm = ref<any>();
+function batch() {
+  batchForm.value = {
+    name: "",
+    owner: me.value.user,
+    round: selected.value.some((x) => x.report_status === "delivered") ? 2 : 1,
+  };
+}
+async function submitBatch() {
+  const b = batchForm.value;
+  if (!b.name.trim()) return ElMessage.warning("请输入批次名称");
   await api(
     "create_report",
-    { name,round, purpose: purpose.value, finding_ids: ids.value },
+    { ...b, purpose: purpose.value, finding_ids: ids.value },
     true,
   );
+  batchForm.value = null;
   go(3);
+}
+const editableReport = computed(
+  () =>
+    canWrite.value &&
+    report.value &&
+    !report.value.cancelled &&
+    (lead.value || report.value.owner === me.value.user) &&
+    (!report.value.items.length ||
+      report.value.items.some((i) => i.status !== "delivered")),
+);
+function itemStage(i: any, status: string) {
+  if (status === "delivered" && !confirm("确认此项已交付？")) return;
+  const stages = ["planned", "drafted", "reviewed", "delivered"];
+  const reason =
+    stages.indexOf(status) < stages.indexOf(i.status)
+      ? prompt("退回理由")
+      : undefined;
+  if (reason === null) return;
+  return updateReport("update_report_items", {
+    items: [{ finding_id: i.finding_id, status }],
+    reason,
+    confirm: status === "delivered",
+  });
+}
+function inventory() {
+  filter.value = { mine: true, unclaimed: true };
+  queue.value = "";
+  arch.value = false;
+  page.value = 1;
+  q.value = "";
+  advanced.value = true;
+  load();
 }
 async function updateReport(n: string, extra: any) {
   const r = report.value;
@@ -443,7 +497,15 @@ function transition(status: string) {
   return updateReport("update_report_status", {
     status,
     confirm: true,
-    reason: status !== "cancelled" && report.value.items.some(i=>["planned","drafted","reviewed"].indexOf(status)<["planned","drafted","reviewed"].indexOf(i.status))?prompt("退回理由"):undefined,
+    reason:
+      status !== "cancelled" &&
+      report.value.items.some(
+        (i) =>
+          ["planned", "drafted", "reviewed"].indexOf(status) <
+          ["planned", "drafted", "reviewed"].indexOf(i.status),
+      )
+        ? prompt("退回理由")
+        : undefined,
   });
 }
 function reorder(to: number) {
@@ -452,7 +514,7 @@ function reorder(to: number) {
   return updateReport("update_report_items", { order });
 }
 async function control(op: string, data: any) {
-  const r = await api("control/" + op, data,true);
+  const r = await api("control/" + op, data, true);
   if (r.token) secret.value = r.token;
   if (op === "change_password") return;
   await load();
@@ -523,8 +585,8 @@ const confirm = window.confirm.bind(window),
         /></span>
       </div>
       <div>
-        <h1>让每条发现都有跟进。</h1>
-        <p>在同一处协作、复测并追踪报告交付。</p>
+        <h1>漏洞协作，一处归档。</h1>
+        <p>归档漏洞资料，认领写作任务，追踪报告交付。</p>
       </div>
     </div>
     <div class="entry">
@@ -533,7 +595,7 @@ const confirm = window.confirm.bind(window),
           ><i><Layers /></i> FindingHub</b
         >
         <h2>欢迎回来</h2>
-        <p>登录 FindingHub 团队工作空间</p>
+        <p>登录团队漏洞台账</p>
         <template v-if="!byToken"
           ><el-input
             v-model="username"
@@ -589,8 +651,9 @@ const confirm = window.confirm.bind(window),
         </button>
       </nav>
       <footer>
-        <span class="avatar">{{ me.name[0].toUpperCase() }}</span
-        ><button @click="go(4)">
+        <span class="avatar">{{ me.name[0].toUpperCase() }}</span><button
+          @click="go(4)"
+        >
           {{ me.name
           }}<small>{{ me.admin ? "平台管理员" : "团队成员" }}</small></button
         ><button aria-label="退出" title="退出" @click="logout">
@@ -606,8 +669,8 @@ const confirm = window.confirm.bind(window),
         >{{ pages[page] }}
         <div class="spacer" />
         <button @click="go(4)" class="account">
-          <span class="avatar">{{ me.name[0].toUpperCase() }}</span
-          >{{ me.name }}<ChevronDown :size="14" />
+          <span class="avatar">{{ me.name[0].toUpperCase() }}</span>{{ me.name
+          }}<ChevronDown :size="14" />
         </button>
       </div>
       <header>
@@ -625,9 +688,12 @@ const confirm = window.confirm.bind(window),
           :icon="Plus"
           type="primary"
           @click="edit()"
-          >新增记录</el-button
+          >登记漏洞</el-button
         >
       </header>
+      <div v-if="exportProgress !== undefined">
+        正在打包漏洞资料<el-progress :percentage="exportProgress" />
+      </div>
       <el-alert v-if="error" type="error" :title="error"
         ><el-button @click="load()">重试</el-button></el-alert
       >
@@ -642,8 +708,12 @@ const confirm = window.confirm.bind(window),
             <article>
               <div class="line">
                 <h3>工作队列</h3>
+                <button @click="inventory">我的库存</button
+                ><button v-if="stats.overdue" @click="go(1, 'overdue')">
+                  通报逾期 {{ stats.overdue }}
+                </button>
                 <button @click="go(1)">
-                  全部记录 <ArrowUpRight :size="14" />
+                  全部漏洞 <ArrowUpRight :size="14" />
                 </button>
               </div>
               <section>
@@ -657,7 +727,7 @@ const confirm = window.confirm.bind(window),
             </article>
             <article>
               <div class="line">
-                <h3>新增趋势</h3>
+                <h3>漏洞登记趋势</h3>
                 <small>近 7 天</small>
               </div>
               <div class="chart">
@@ -680,7 +750,7 @@ const confirm = window.confirm.bind(window),
         </template>
         <article>
           <div class="bar">
-            <h3>{{ page === 0 ? "最近记录" : "记录" }} · {{ pool.total }}</h3>
+            <h3>{{ page === 0 ? "最近登记" : "记录" }} · {{ pool.total }}</h3>
             <el-input
               v-model="q"
               :prefix-icon="Search"
@@ -963,13 +1033,17 @@ const confirm = window.confirm.bind(window),
       <template v-if="detail"
         ><small>{{ detail.id }} · v{{ detail.version }}</small>
         <div class="bar" v-if="canWrite">
-          <el-button @click="edit(detail)">编辑</el-button
+          <el-button
+            v-if="lead || (detail.assignee || detail.created_by) === me.user"
+            @click="edit(detail)"
+            >编辑</el-button
           ><el-button
             @click="
               act(detail.assignee ? 'release_finding' : 'claim_finding', detail)
             "
             >{{ detail.assignee ? "释放" : "认领" }}</el-button
           ><el-button
+            v-if="lead"
             @click="
               act('assign_finding', detail, {
                 assignee: prompt('用户 ID'),
@@ -988,7 +1062,25 @@ const confirm = window.confirm.bind(window),
               }
             "
             >复测</el-button
-          ><el-button
+          >
+          <el-button
+            v-if="lead && detail.merged_into"
+            @click="act('undo_merge', detail, { reason: prompt('理由') })"
+            >撤销合并</el-button
+          >
+        </div>
+        <details class="extras">
+          <summary>通报记录（可选）</summary>
+          <p>
+            已通报时间 · {{ detail.notified_at || "未登记" }}　截止时间 ·
+            {{ detail.deadline || "未设定" }}
+          </p>
+          <el-button
+            v-if="
+              canWrite &&
+              !detail.notified_at &&
+              (lead || (detail.assignee || detail.created_by) === me.user)
+            "
             @click="
               act('update_finding', detail, {
                 notified_at: new Date().toISOString(),
@@ -996,17 +1088,7 @@ const confirm = window.confirm.bind(window),
             "
             >登记已通报</el-button
           >
-          <el-button
-            v-if="detail.merged_into"
-            @click="act('undo_merge', detail, { reason: prompt('理由') })"
-            >撤销合并</el-button
-          >
-        </div>
-        <p>
-          修复状态 · {{ detail.remediation || "未登记" }}　通报 ·
-          {{ detail.notified_at || "未通报" }}　截止 ·
-          {{ detail.deadline || "未设定" }}
-        </p>
+        </details>
         <div class="pair">
           <pre>{{ detail.content }}</pre>
           <pre v-if="compare">{{ compare.title }}\n{{ compare.content }}</pre>
@@ -1075,7 +1157,10 @@ const confirm = window.confirm.bind(window),
         >
       </template></el-drawer
     >
-    <el-dialog :model-value="!!draft" title="记录资料" @close="draft = null"
+    <el-dialog
+      :model-value="!!draft"
+      :title="draft?.id ? '编辑漏洞' : '登记漏洞'"
+      @close="draft = null"
       ><template v-if="draft">
         <el-input placeholder="标题（可选）" v-model="draft.title" /><el-input
           type="textarea"
@@ -1083,14 +1168,30 @@ const confirm = window.confirm.bind(window),
           placeholder="只提交已选片段"
           v-model="draft.content"
         /><el-input v-model="draft.tags" placeholder="标签，以逗号分隔" />
-        <p>
-          <el-input
-            placeholder="修复状态"
-            v-model="draft.remediation"
-          /><el-checkbox v-model="draft.retest_pending">待复测</el-checkbox>
-          通报截止时间
-          <el-date-picker type="datetime" v-model="draft.deadline" />
-        </p>
+        <details class="extras">
+          <summary>来源、通报与复测（可选）</summary>
+          <div class="stack">
+            <template v-if="!draft.id"
+              ><el-input
+                placeholder="来源引用，例如导出文件编号和条目位置"
+                v-model="draft.source_ref" /><el-input
+                placeholder="实际发现者"
+                v-model="draft.discovered_by"
+            /></template>
+            <label
+              >通报截止时间　<el-date-picker
+                type="datetime"
+                v-model="draft.deadline"
+            /></label>
+            <label
+              >已通报时间　　<el-date-picker
+                type="datetime"
+                v-model="draft.notified_at"
+            /></label>
+            <small>仅记录通知时间，不会对外发送消息或更改写作进度。</small>
+            <el-checkbox v-model="draft.retest_pending">待复测</el-checkbox>
+          </div>
+        </details>
         <input
           type="file"
           multiple
@@ -1102,6 +1203,40 @@ const confirm = window.confirm.bind(window),
       ></el-dialog
     >
     <el-dialog
+      :model-value="!!batchForm"
+      @close="batchForm = null"
+      title="新建报告批次"
+    >
+      <div v-if="batchForm" class="stack">
+        <el-input v-model="batchForm.name" placeholder="批次名称" />
+        <label
+          >用途
+          <el-select v-model="purpose"
+            ><el-option
+              v-for="(v, k) in purposes"
+              :label="v"
+              :value="k" /></el-select
+        ></label>
+        <label
+          >写作负责人
+          <el-select :disabled="!lead" v-model="batchForm.owner"
+            ><el-option
+              v-for="(role, id) in project.members"
+              :value="id"
+              :label="String(id)"
+              :disabled="role === 'reader'" /></el-select
+        ></label>
+        <label v-if="purpose === 'regular'"
+          >写作轮次 <el-input-number :min="1" v-model="batchForm.round"
+        /></label>
+        <small>已选 {{ ids.length }} 条，组批时锁定当前版本</small>
+        <div v-for="x in selected">
+          {{ x.number }} · {{ x.title }} · v{{ x.version }}
+        </div>
+        <el-button type="primary" @click="submitBatch">确认组批</el-button>
+      </div></el-dialog
+    >
+    <el-dialog
       :model-value="!!report"
       :title="report?.name"
       @close="report = null"
@@ -1109,14 +1244,14 @@ const confirm = window.confirm.bind(window),
         <div
           class="bar"
           v-for="(i, j) in report.items"
-          draggable="true"
+          :draggable="editableReport"
           @dragstart="drag = Number(j)"
           @dragover.prevent
           @drop="reorder(Number(j))"
         >
           {{ i.number }} · {{ i.data.title }} · v{{ i.revision }} ·
           <el-button
-            v-if="i.status !== 'delivered' && !report.cancelled"
+            v-if="editableReport && i.status !== 'delivered'"
             link
             @click="
               updateReport('remove_report_items', {
@@ -1125,8 +1260,18 @@ const confirm = window.confirm.bind(window),
             "
             >移出</el-button
           >
-          {{ states[i.status]
-          }}<el-button
+          <el-select
+            v-if="editableReport && i.status !== 'delivered'"
+            :model-value="i.status"
+            @change="(st) => itemStage(i, st)"
+            ><el-option
+              v-for="st in ['planned', 'drafted', 'reviewed', 'delivered']"
+              :disabled="st === 'delivered' && !lead"
+              :label="states[st]"
+              :value="st" /></el-select
+          ><span v-else>{{ states[i.status] }}</span>
+          <el-button
+            v-if="editableReport && ['planned', 'drafted'].includes(i.status)"
             @click="
               updateReport('update_report_items', {
                 items: [{ finding_id: i.finding_id, refresh: true }],
@@ -1135,8 +1280,9 @@ const confirm = window.confirm.bind(window),
             >刷新版本</el-button
           >
         </div>
-        <div class="bar">
+        <div v-if="editableReport" class="bar">
           <el-button
+            :disabled="st === 'delivered' && !lead"
             v-for="st in [
               'planned',
               'drafted',
@@ -1148,7 +1294,13 @@ const confirm = window.confirm.bind(window),
             >{{ states[st] }}</el-button
           >
         </div>
-        <pre>{{ report.history }}</pre>
+        <details class="extras">
+          <summary>批次与交付历史</summary>
+          <div v-for="h in report.history" class="person">
+            {{ h.time.slice(0, 16).replace("T", " ") }} · {{ h.user }} ·
+            {{ states[h.status] || h.action }} {{ h.reason }}
+          </div>
+        </details>
       </template></el-dialog
     >
   </div>

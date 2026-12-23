@@ -618,3 +618,17 @@ code {
     overflow: hidden;
   }
 }
+
+.extras {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 13px;
+  margin: 12px 0 18px;
+}
+.extras summary {
+  cursor: pointer;
+  color: #526282;
+}
+.extras[open] summary {
+  margin-bottom: 12px;
+}

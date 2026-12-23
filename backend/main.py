@@ -85,6 +85,10 @@ async def call(name, arguments):
 
 
 def cleanup():
+    for file in root.iterdir():
+        if file.name.startswith("pending-") or file.suffix == ".zip":
+            if file.is_file() and file.stat().st_mtime < time.time() - 90000:
+                file.unlink(missing_ok=True)
     with Session(engine) as s, s.begin():
         for row in s.scalars(select(Project).with_for_update()):
             p = fetch(s, row, files_only=True)
@@ -101,7 +105,10 @@ def cleanup():
 async def periodic():
     while True:
         await asyncio.sleep(1800)
-        await asyncio.to_thread(cleanup)
+        try:
+            await asyncio.to_thread(cleanup)
+        except OSError:
+            continue
 
 
 @asynccontextmanager

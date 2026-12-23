@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     select,
+    func,
     delete,
     insert,
     update,
@@ -125,7 +126,7 @@ def sync(db, p, old):
     return header
 
 
-def load(db, header, summary=False, files_only=False):
+def load(db, header, summary=False, files_only=False, keyword=""):
     p = {**header, "members": {}, **{k: {} for k in collections.values()}}
     original = {}
     for name, t in tables.items():
@@ -133,7 +134,28 @@ def load(db, header, summary=False, files_only=False):
             continue
         if summary and name in ["revisions", "attachments", "export_jobs"]:
             continue
-        q = select(t).where(t.c.project_id == header["id"]).order_by(t.c.position)
+        payload = t.c.payload
+        if summary and db.dialect.name == "postgresql":
+            fields = {
+                "findings": "id title number version assignee created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending",
+                "reports": "purpose cancelled",
+                "report_items": "finding_id status",
+                "discoveries": "source_ref submitted_by discovered_by",
+                "relations": "relation",
+                "retests": "time",
+            }
+            if name in fields:
+                keys = fields[name].split()
+                if name == "findings" and keyword:
+                    keys.append("content")
+                payload = func.jsonb_build_object(
+                    *(x for k in keys for x in (k, t.c.payload[k]))
+                ).label("payload")
+        q = (
+            select(t.c.key, t.c.parent, t.c.position, payload)
+            .where(t.c.project_id == header["id"])
+            .order_by(t.c.position)
+        )
         for r in db.execute(q):
             value = r.payload
             original[name, r.parent, r.key] = (r.position, value)

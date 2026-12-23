@@ -31,6 +31,8 @@ types = {
     **dict.fromkeys(["expected_version", "revision", "size", "limit", "round"], int),
     **dict.fromkeys(
         [
+            "clear_deadline",
+            "clear_notified_at",
             "retest_pending",
             "mine",
             "unclaimed",
@@ -84,14 +86,18 @@ for n, d in [
     ("list_retests", "复测记录"),
 ]:
     register(n, d, "finding_id")
-edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notified_at? retest_pending? remediation?"
+edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notified_at? retest_pending?"
 change = "finding_id expected_version "
 write(
     "create_finding",
     "只保存选中片段，例如 content=示例，可只传已完成附件",
     edit + " source_ref? discovered_by?",
 )
-write("update_finding", "局部编辑并创建修订", change + edit)
+write(
+    "update_finding",
+    "局部编辑并创建修订",
+    change + edit + " clear_deadline? clear_notified_at?",
+)
 for op in ["create", "update"]:
     write(
         "batch_" + op + "_findings",
@@ -127,7 +133,7 @@ write("prepare_download", "申请短期同源下载地址，下载仍需认证",
 write("export_findings", "打包选中原件，不改变交付状态", "finding_ids")
 register(
     "get_export",
-    "轮询状态 queued/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证",
+    "轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证",
     "export_id",
 )
 write(

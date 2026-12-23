@@ -130,7 +130,9 @@ def search(p, a, user):
             continue
         if (
             a.get("keyword", "").casefold()
-            not in (f["title"] + " " + f["content"] + " " + f["number"]).casefold()
+            not in (
+                f["title"] + " " + f.get("content", "") + " " + f["number"]
+            ).casefold()
         ):
             continue
         if not a.get("start", "") <= f["created_at"] < a.get("end", "~"):
@@ -147,9 +149,11 @@ def search(p, a, user):
             claimed=f["assignee"] == user,
             review=status == "drafted",
             duplicate=any(x["relation"] == "possible" for x in f["relations"]),
-            due=deadline and deadline < now(2) and not f.get("notified_at"),
+            due=deadline and now() <= deadline < now(2) and not f.get("notified_at"),
             overdue=deadline and deadline < now() and not f.get("notified_at"),
-            retest=f.get("retest_pending", "待复测" in f["tags"] and not f["retests"]),
+            retest=f["retest_pending"]
+            if f.get("retest_pending") is not None
+            else "待复测" in f["tags"] and not f["retests"],
             pending=status != "delivered",
             unscheduled=status == "unscheduled",
         )
@@ -309,13 +313,16 @@ def finding(p, n, a, user, lead):
         "deadline",
         "notified_at",
         "retest_pending",
-        "remediation",
     ]
     if n == "restore_revision":
         old = get({x["version"]: x for x in f["revisions"]}, a["revision"])
         f.update(pack(old, *keys))
     if new or n == "update_finding":
         f.update({k: a[k] for k in keys if k in a})
+        for key in ("deadline", "notified_at"):
+            if a.get("clear_" + key):
+                check(key not in a)
+                f[key] = None
         f["title"] = f["title"].strip() or f["number"]
         check(len(f["title"]) <= 240)
         check(f["content"].strip() or f["attachment_ids"])
@@ -354,6 +361,7 @@ def finding(p, n, a, user, lead):
     if n == "add_discovery":
         check(a["content"].strip())
     if new or n == "add_discovery":
+        check(len(a.get("source_ref", "")) <= 512)
         f["discoveries"].append(
             dict(
                 id=uid(),

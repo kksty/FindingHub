@@ -37,6 +37,8 @@ def execute(n, args, key, client):
             except Error:
                 raise exc
             pid = args.get("project_id", "")
+            if not isinstance(pid, str):
+                pid = ""
             try:
                 project(s, pid, u.id, False)
             except Error:
@@ -79,6 +81,7 @@ def _execute(n, args, key, client):
                 p = fetch(
                     s,
                     row,
+                    keyword=a.get("keyword", ""),
                     summary=n
                     in (
                         "search_findings",
