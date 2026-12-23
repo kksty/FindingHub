@@ -193,6 +193,14 @@ def test_story(hub, tmp_path):
             confirm=True,
         )
     assert api("get_statistics")["delivered"] == 2
+    api(
+        "export_findings",
+        code=409,
+        finding_ids=[rows[1]],
+        expected_versions={rows[1]: 2},
+    )
+    api("export_report", code=409, report_id=rid, expected_version=1)
+    assert api("get_report", report_id=rid)["version"] == 4
     api("get_statistics", other, 404)
     api("get_finding", other, 404, finding_id=rows[1])
     api("list_revisions", other, 404, finding_id=rows[1])
@@ -279,6 +287,16 @@ def test_browser(hub):
         page.get_by_placeholder("Web 访问令牌").fill(web)
         page.get_by_role("button", name="登录", exact=True).click()
         page.get_by_text("跨入口更新", exact=True).first.wait_for()
+        page.get_by_label(cross["number"], exact=True).check()
+        page.get_by_text("复制给 Agent", exact=True).click()
+        import json
+
+        raw = page.get_by_label("资料清单", exact=True).input_value()
+        handoff = json.loads(raw)
+        assert "跨入口更新" not in raw and web not in raw
+        assert handoff["arguments"]["expected_versions"] == {cross["id"]: 2}
+        page.keyboard.press("Escape")
+        page.get_by_text("清空", exact=True).first.click()
         page.get_by_role("button", name="登记漏洞").click()
         page.get_by_placeholder("标题（可选）").fill("虚构资料")
         page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
@@ -286,6 +304,10 @@ def test_browser(hub):
         page.get_by_text("虚构资料").first.click()
         page.get_by_text("<script>example</script>", exact=True).first.wait_for()
         browser.close()
+    result = asyncio.run(
+        remote(keys[0], handoff["tool"], **handoff["arguments"], idempotency_key=uid())
+    )
+    assert result["export_id"]
     assert (
         asyncio.run(
             remote(keys[0], "search_findings", project_id=pid, keyword="虚构资料")

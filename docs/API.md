@@ -52,3 +52,7 @@
 POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、issue、tokens、revoke、logout、member。新建用户可传 user 和 password。
 
 附件按服务端返回的 /transfer/ 相对路径传输，票据有效期十分钟。get_export 状态为 queued 或 running 时继续轮询，ready 时检查 missing 并下载，failed 时保留原业务状态。
+
+## Web 选择清单
+
+复制的 JSON 包含 tool、arguments 和 items。仅允许调用已连接实例的 export_findings 或 export_report。先确认用户意图及项目范围，取回时给 arguments 补上唯一的 idempotency_key。漏洞清单的 expected_versions 必须覆盖全部 finding_ids，批次清单使用 expected_version。版本冲突时重新读取并核对范围，不要移除版本约束重试。下载需要项目权限和有效凭证。

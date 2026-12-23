@@ -16,6 +16,22 @@ from .service import (
 )
 
 
+def check_selection(p, a):
+    versions = a.get("expected_versions")
+    if versions is None:
+        return
+    check(set(versions) == set(a["finding_ids"]), "selection_mismatch")
+    for fid, expected in versions.items():
+        current = get(p["findings"], fid)["version"]
+        check(
+            current == expected,
+            "version_conflict",
+            409,
+            finding_id=fid,
+            version=current,
+        )
+
+
 def snapshot(f):
     return dict(
         finding_id=f["id"],
@@ -72,6 +88,7 @@ def report(p, n, a, user, lead):
     items = r["items"]
     ids = a.get("finding_ids", [])
     if n in ["create_report", "add_report_items"]:
+        check_selection(p, a)
         check(len(items) + len(ids) <= 100)
         for fid in ids:
             f = get(fs, fid)
@@ -264,8 +281,12 @@ def transfer(p, n, a, user):
             **ticket(p, job, user, "export"),
         )
     if n == "export_report":
-        rows = get(p["reports"], a["report_id"])["items"]
+        report = get(p["reports"], a["report_id"])
+        if "expected_version" in a:
+            version(report, a)
+        rows = report["items"]
     else:
+        check_selection(p, a)
         check(len(a["finding_ids"]) == len(set(a["finding_ids"])))
         rows = [snapshot(get(p["findings"], fid)) for fid in a["finding_ids"]]
     manifest = bundle(p, rows)

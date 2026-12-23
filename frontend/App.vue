@@ -282,6 +282,51 @@ onMounted(() => {
   }
 });
 const ids = computed(() => selected.value.map((x) => x.id));
+const handoff = ref("");
+const selection = computed(() => ({
+  finding_ids: ids.value,
+  expected_versions: Object.fromEntries(
+    selected.value.map((x) => [x.id, x.version]),
+  ),
+}));
+function shareSelection(batch?: any) {
+  const items = batch
+    ? batch.items.map((i) => ({
+        number: i.number,
+        finding_id: i.finding_id,
+        revision: i.revision,
+      }))
+    : selected.value.map((i) => ({
+        number: i.number,
+        finding_id: i.id,
+        revision: i.version,
+      }));
+  const request = batch
+    ? {
+        project_id: pid.value,
+        report_id: batch.id,
+        expected_version: batch.version,
+      }
+    : { project_id: pid.value, ...selection.value };
+  handoff.value = JSON.stringify(
+    {
+      source: "FindingHub",
+      tool: batch ? "export_report" : "export_findings",
+      arguments: request,
+      items,
+    },
+    null,
+    2,
+  );
+}
+async function copySelection() {
+  try {
+    await navigator.clipboard.writeText(handoff.value);
+    ElMessage.success("已复制资料清单");
+  } catch {
+    ElMessage.warning("浏览器未允许访问剪贴板，请在下方手动复制");
+  }
+}
 function edit(f?: any) {
   files.value = [];
   draft.value = {
@@ -443,7 +488,7 @@ async function submitBatch() {
   if (!b.name.trim()) return ElMessage.warning("请输入批次名称");
   await api(
     "create_report",
-    { ...b, purpose: purpose.value, finding_ids: ids.value },
+    { ...b, purpose: purpose.value, ...selection.value },
     true,
   );
   batchForm.value = null;
@@ -459,7 +504,11 @@ const editableReport = computed(
       report.value.items.some((i) => i.status !== "delivered")),
 );
 function itemStage(i: any, status: string) {
-  if (status === "delivered" && !confirm("确认此项已交付？")) return;
+  if (
+    status === "delivered" &&
+    !confirm("确认此项已在平台外交付？这里只登记状态。")
+  )
+    return;
   const stages = ["planned", "drafted", "reviewed", "delivered"];
   const reason =
     stages.indexOf(status) < stages.indexOf(i.status)
@@ -492,7 +541,11 @@ async function updateReport(n: string, extra: any) {
   await load();
 }
 function transition(status: string) {
-  if (status === "delivered" && !confirm("确认已对外交付？")) return;
+  if (
+    status === "delivered" &&
+    !confirm("确认已在平台外交付？这里只登记状态，不会发送报告。")
+  )
+    return;
   if (status === "cancelled" && !confirm("确认取消批次？")) return;
   return updateReport("update_report_status", {
     status,
@@ -551,7 +604,7 @@ async function appendToReport(id: string) {
   const r = reports.value.find((x) => x.id === id);
   await api(
     "add_report_items",
-    { report_id: id, expected_version: r.version, finding_ids: ids.value },
+    { report_id: id, expected_version: r.version, ...selection.value },
     true,
   );
   go(3);
@@ -842,32 +895,36 @@ const confirm = window.confirm.bind(window),
             ><el-button type="primary" @click="load()">应用</el-button
             ><el-button @click="go(1)">重置</el-button>
           </div>
-          <div class="bar" v-if="ids.length && canWrite">
+          <div class="bar" v-if="ids.length">
             跨页已选 {{ ids.length }} 条
-            <el-button @click="bulk('claim_finding')">认领</el-button
-            ><el-button @click="bulk('archive_finding')">归档</el-button
-            ><el-button @click="bulk('restore_finding')">恢复</el-button
-            ><el-button
-              @click="download('export_findings', { finding_ids: ids })"
-              >下载</el-button
+            <el-button type="primary" @click="shareSelection()"
+              >复制给 Agent</el-button
             >
-            <el-select v-model="purpose"
-              ><el-option
-                v-for="(v, k) in {
-                  regular: '常规',
-                  urgent: '紧急通报',
-                  summary: '汇总',
-                  retest: '复测',
-                }"
-                :value="k"
-                :label="v" /></el-select
-            ><el-select placeholder="加入已有批次" @change="appendToReport"
-              ><el-option
-                v-for="r in reports.filter((x) => !x.cancelled)"
-                :label="r.name"
-                :value="r.id" /></el-select
-            ><el-button @click="batch">新建批次</el-button
-            ><el-button @click="load()">清空</el-button>
+            <el-button @click="load()">清空</el-button>
+            <template v-if="canWrite">
+              <el-button @click="bulk('claim_finding')">认领</el-button
+              ><el-button @click="bulk('archive_finding')">归档</el-button
+              ><el-button @click="bulk('restore_finding')">恢复</el-button
+              ><el-button @click="download('export_findings', selection)"
+                >下载原始资料</el-button
+              >
+              <el-select v-model="purpose"
+                ><el-option
+                  v-for="(v, k) in {
+                    regular: '常规',
+                    urgent: '紧急通报',
+                    summary: '汇总',
+                    retest: '复测',
+                  }"
+                  :value="k"
+                  :label="v" /></el-select
+              ><el-select placeholder="加入已有批次" @change="appendToReport"
+                ><el-option
+                  v-for="r in reports.filter((x) => !x.cancelled)"
+                  :label="r.name"
+                  :value="r.id" /></el-select
+              ><el-button @click="batch">新建批次</el-button></template
+            >
           </div>
           <el-table
             :key="cursor.length + ':' + pid + ':' + page"
@@ -967,8 +1024,14 @@ const confirm = window.confirm.bind(window),
           {{ r.count }} 条　{{
             r.cancelled ? "已取消" : r.states.map((k) => states[k]).join(" / ")
           }}<el-button @click="showReport(r.id)">查看</el-button
-          ><el-button @click="download('export_report', { report_id: r.id })"
-            >导出</el-button
+          ><el-button
+            @click="
+              download('export_report', {
+                report_id: r.id,
+                expected_version: r.version,
+              })
+            "
+            >下载批次资料</el-button
           >
         </div>
       </article>
@@ -1018,6 +1081,27 @@ const confirm = window.confirm.bind(window),
         >
       </div></el-dialog
     >
+    <el-dialog
+      :model-value="!!handoff"
+      append-to-body
+      title="复制资料清单给个人 Agent"
+      @close="handoff = ''"
+    >
+      <div class="stack">
+        <p>
+          清单只包含项目、编号、版本和取回参数。复制后粘贴到已连接 FindingHub 的
+          Agent，另行说明要查看资料还是调用你的 Skill 写报告。
+        </p>
+        <el-input
+          type="textarea"
+          :rows="10"
+          readonly
+          :model-value="handoff"
+          aria-label="资料清单"
+        /><small>复制不会上传正文、授予访问权限、认领漏洞或改变报告进度。</small
+        ><el-button type="primary" @click="copySelection">复制清单</el-button>
+      </div>
+    </el-dialog>
     <el-dialog
       :model-value="!!secret"
       title="令牌仅展示一次"
@@ -1240,7 +1324,15 @@ const confirm = window.confirm.bind(window),
       :model-value="!!report"
       :title="report?.name"
       @close="report = null"
-      ><template v-if="report">
+      ><template v-if="report"
+        ><div class="bar">
+          <el-button
+            type="primary"
+            :disabled="!report.items.length"
+            @click="shareSelection(report)"
+            >复制给 Agent</el-button
+          ><small>批次锁定漏洞资料版本。报告由个人 Agent 和 Skill 生成。</small>
+        </div>
         <div
           class="bar"
           v-for="(i, j) in report.items"
@@ -1291,7 +1383,9 @@ const confirm = window.confirm.bind(window),
               'cancelled',
             ]"
             @click="transition(st)"
-            >{{ states[st] }}</el-button
+            >{{
+              st === "cancelled" ? "取消批次" : "登记" + states[st]
+            }}</el-button
           >
         </div>
         <details class="extras">

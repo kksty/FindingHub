@@ -49,6 +49,7 @@ types = {
     ),
     **dict.fromkeys(["deadline", "notified_at", "start", "end"], AwareDatetime),
     "metadata": dict,
+    "expected_versions": dict[str, int],
     "action": Literal["claim", "release", "archive", "restore"],
     "items": list[dict],
     "purpose": Literal["regular", "urgent", "summary", "retest"],
@@ -130,7 +131,11 @@ write(
 )
 write("complete_upload", "核对摘要并取得附件编号", "attachment_id")
 write("prepare_download", "申请短期同源下载地址，下载仍需认证", "attachment_id")
-write("export_findings", "打包选中原件，不改变交付状态", "finding_ids")
+write(
+    "export_findings",
+    "仅打包所选漏洞原件。传入 expected_versions（漏洞 ID 到版本的映射）可阻止取回已变化的资料。需要写报告时由个人 Agent 在本地处理",
+    "finding_ids expected_versions?",
+)
 register(
     "get_export",
     "轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证",
@@ -139,12 +144,12 @@ register(
 write(
     "create_report",
     "按当前版本原子组批，regular 为常规",
-    "name purpose finding_ids owner? round?",
+    "name purpose finding_ids owner? round? expected_versions?",
 )
 register("list_reports", "列出报告批次")
 register("get_report", "查固定版本和条目", "report_id")
 for n, a, d in [
-    ("add_report_items", "finding_ids", "纳入记录"),
+    ("add_report_items", "finding_ids expected_versions?", "纳入记录"),
     ("remove_report_items", "finding_ids", "移出未交付记录"),
     (
         "update_report_items",
@@ -154,11 +159,15 @@ for n, a, d in [
     (
         "update_report_status",
         "status reason? confirm?",
-        "依次 planned drafted reviewed delivered，交付需 confirm，退回需理由，可 cancelled",
+        "仅登记已发生的进度，依次 planned drafted reviewed delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled",
     ),
 ]:
     write(n, d, "report_id expected_version " + a)
-write("export_report", "按批次快照打包，不改变交付", "report_id")
+write(
+    "export_report",
+    "下载批次中固定版本的原文和附件，不生成报告，不改变交付状态。建议传入批次 expected_version",
+    "report_id expected_version?",
+)
 register("get_activity", "最近100次操作", "finding_id?")
 register("get_statistics", "项目库存、贡献与交付数量")
 
