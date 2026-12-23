@@ -1,4 +1,27 @@
 <script setup lang="ts">
+import Team from "./Team.vue";
+import {
+  Layers,
+  LayoutDashboard,
+  ShieldAlert,
+  GitCompare,
+  NotebookTabs,
+  Settings2,
+  ChevronDown,
+  LogOut,
+  Inbox,
+  UserRound,
+  ClipboardCheck,
+  AlarmClock,
+  RefreshCcw,
+  ArrowUpRight,
+  PanelLeft,
+  FolderKanban,
+  SlidersHorizontal,
+  ArrowRight,
+  LockKeyhole,
+  CheckCircle2,
+} from "lucide-vue-next";
 import { ref, onMounted, computed } from "vue";
 import { ElMessage } from "element-plus";
 import {
@@ -12,7 +35,33 @@ import {
   FolderOpened,
 } from "@element-plus/icons-vue";
 const pages = ["我的工作", "漏洞池", "重复审核", "报告批次", "设置"],
-  icons = [Grid, Files, Connection, Document, Setting];
+  icons = [LayoutDashboard, ShieldAlert, GitCompare, NotebookTabs, Settings2];
+const badges: any = {
+  unscheduled: Inbox,
+  claimed: UserRound,
+  review: ClipboardCheck,
+  duplicate: GitCompare,
+  due: AlarmClock,
+  retest: RefreshCcw,
+};
+const roles: any = {
+  reader: "只读成员",
+  contributor: "贡献者",
+  lead: "项目负责人",
+};
+const users = ref<any[]>([]),
+  compact = ref(false),
+  advanced = ref(false),
+  newProject = ref(false),
+  projectName = ref(""),
+  retest = ref<any>();
+const purposes: any = {
+  regular: "常规报告",
+  urgent: "紧急通报",
+  summary: "汇总",
+  retest: "复测",
+};
+
 const queues = {
   unscheduled: "未安排",
   claimed: "我认领的",
@@ -31,7 +80,7 @@ const states: Record<string, string> = {
 };
 const params = new URLSearchParams(window.location.search);
 const val = (k: string) => params.get(k) || "";
-const username = ref("admin"),
+const username = ref(""),
   password = ref(""),
   byToken = ref(false);
 const token = ref(""),
@@ -43,6 +92,36 @@ const token = ref(""),
   queue = ref(val("queue")),
   arch = ref(val("arch") === "true"),
   sort = ref(val("sort") || "desc");
+const filter = ref<any>({
+  assignee: val("assignee"),
+  created_by: val("created_by"),
+  discovered_by: val("discovered_by"),
+  report_status: val("report_status"),
+  report_id: val("report_id"),
+  source_ref: val("source_ref"),
+  tags: val("tags"),
+  start: val("start"),
+  end: val("end"),
+  mine: val("mine") === "true",
+  unclaimed: val("unclaimed") === "true",
+});
+const activeFilters = computed(() =>
+  Object.fromEntries(Object.entries(filter.value).filter(([k, v]) => v)),
+);
+const viewKey = computed(() => "hub-view:" + me.value?.user + ":" + pid.value);
+const lead = computed(() => project.value.members?.[me.value?.user] === "lead");
+const canWrite = computed(
+  () =>
+    project.value.members?.[me.value?.user] !== "reader" &&
+    !project.value.archived,
+);
+const trend = computed(() =>
+  Object.entries(stats.value.trend || {}).map(([day, total]) => ({
+    day,
+    total: Number(total),
+  })),
+);
+const peak = computed(() => Math.max(1, ...trend.value.map((d) => d.total)));
 const stats = ref<any>({}),
   pool = ref<any>({ items: [] }),
   selected = ref<any[]>([]),
@@ -144,6 +223,7 @@ async function load(next = false) {
     "",
     "?" +
       new URLSearchParams({
+        ...(activeFilters.value as Record<string, string>),
         project: pid.value,
         page: String(page.value),
         queue: queue.value,
@@ -153,12 +233,18 @@ async function load(next = false) {
       }),
   );
   try {
+    if (page.value === 4 && me.value.admin)
+      users.value = (await api("control/users")).items;
     if (page.value === 4) tokens.value = (await api("control/tokens")).items;
     if (!pid.value) return;
     project.value = await api("get_project");
     stats.value = await api("get_statistics");
     reports.value = (await api("list_reports")).items;
     pool.value = await api("search_findings", {
+      ...activeFilters.value,
+      tags: filter.value.tags
+        ? filter.value.tags.split(/[,，]/).filter(Boolean)
+        : undefined,
       keyword: q.value,
       queue: queue.value || undefined,
       sort: sort.value,
@@ -172,6 +258,8 @@ async function load(next = false) {
   }
 }
 function go(i: number, k = "") {
+  filter.value = {};
+  advanced.value = false;
   page.value = i;
   queue.value = k;
   q.value = "";
@@ -179,9 +267,11 @@ function go(i: number, k = "") {
   load();
 }
 async function createProject() {
-  const name = prompt("项目名称");
+  const name = projectName.value.trim();
   if (name) {
     pid.value = (await api("create_project", { name }, true)).id;
+    newProject.value = false;
+    projectName.value = "";
     await login();
   }
 }
@@ -195,6 +285,8 @@ const ids = computed(() => selected.value.map((x) => x.id));
 function edit(f?: any) {
   files.value = [];
   draft.value = {
+    remediation: f?.remediation || undefined,
+    retest_pending: f?.retest_pending ?? f?.tags.includes("待复测"),
     title: f?.title || "",
     content: f?.content || "",
     tags: f?.tags.join(",") || "",
@@ -230,6 +322,8 @@ async function save() {
     {
       finding_id: d.id,
       expected_version: d.version,
+      remediation: d.remediation,
+      retest_pending: d.retest_pending,
       title: d.title,
       content: d.content,
       tags: d.tags.split(/[,，]/).filter(Boolean),
@@ -256,16 +350,25 @@ async function act(n: string, f: any, extra: any = {}) {
   await load();
 }
 async function bulk(n: string) {
-  const rows = [...selected.value];
+  const data = {
+    action: n.split("_")[0],
+    items: selected.value.map((f) => ({
+      finding_id: f.id,
+      expected_version: f.version,
+    })),
+  };
+  await api("batch_manage_findings", { ...data, dry_run: true }, true);
   if (
-    !confirm(
-      "逐条操作 " +
-        rows.map((x) => x.number).join("、") +
-        "？已成功的操作会保留。",
+    confirm(
+      "确认批量操作这 " +
+        data.items.length +
+        " 条记录？" +
+        selected.value.map((f) => f.number).join("、"),
     )
-  )
-    return;
-  for (const f of rows) await act(n, f);
+  ) {
+    await api("batch_manage_findings", data, true);
+    await load();
+  }
 }
 async function link(n: string) {
   const f = detail.value,
@@ -294,7 +397,16 @@ async function link(n: string) {
 }
 async function download(n: string, args: any, name = "FindingHub.zip") {
   let r = await api(n, args, true);
-  if (r.export_id) r = await api("get_export", { export_id: r.export_id });
+  if (r.export_id) {
+    const export_id = r.export_id;
+    for (let i = 0; i < 240; i++) {
+      r = await api("get_export", { export_id });
+      if (r.status === "ready") break;
+      if (r.status === "failed") throw Error("导出失败，请检查附件");
+      await new Promise((done) => setTimeout(done, 500));
+    }
+    if (!r.url) throw Error("任务仍在处理，请稍后重试");
+  }
   if (r.missing?.length) ElMessage.warning("缺少 " + r.missing.join("、"));
   const res = await fetch(r.url, { headers: auth() });
   if (!res.ok) throw Error("下载失败");
@@ -307,9 +419,10 @@ async function download(n: string, args: any, name = "FindingHub.zip") {
 async function batch() {
   const name = prompt("新批次名称");
   if (!name) return;
+  const round=selected.value.some(x=>x.report_status==="delivered")&&purpose.value==="regular"?Number(prompt("新轮次","2")):1;
   await api(
     "create_report",
-    { name, purpose: purpose.value, finding_ids: ids.value },
+    { name,round, purpose: purpose.value, finding_ids: ids.value },
     true,
   );
   go(3);
@@ -330,7 +443,7 @@ function transition(status: string) {
   return updateReport("update_report_status", {
     status,
     confirm: true,
-    reason: status === "planned" ? prompt("退回理由") : undefined,
+    reason: status !== "cancelled" && report.value.items.some(i=>["planned","drafted","reviewed"].indexOf(status)<["planned","drafted","reviewed"].indexOf(i.status))?prompt("退回理由"):undefined,
   });
 }
 function reorder(to: number) {
@@ -339,8 +452,9 @@ function reorder(to: number) {
   return updateReport("update_report_items", { order });
 }
 async function control(op: string, data: any) {
-  const r = await api("control/" + op, data);
+  const r = await api("control/" + op, data,true);
   if (r.token) secret.value = r.token;
+  if (op === "change_password") return;
   await load();
 }
 async function settings(n: string, a: any = {}) {
@@ -384,47 +498,77 @@ async function chooseCompare() {
   const id = prompt("目标记录 ID", detail.value.relations[0]?.target_id);
   if (id) compare.value = await api("get_finding", { finding_id: id });
 }
-const localStorage = window.localStorage,
+const confirm = window.confirm.bind(window),
+  localStorage = window.localStorage,
   location = window.location,
   prompt = window.prompt.bind(window);
 </script>
 <template>
   <div v-if="!me" class="login">
-    <form @submit.prevent="signIn">
-      <b class="brand"><i>F</i> FindingHub</b>
-      <h2>登录协作台账</h2>
-      <template v-if="!byToken"
-        ><el-input
-          v-model="username"
-          placeholder="账号"
-          autocomplete="username" /><el-input
-          v-model="password"
+    <div class="art">
+      <div class="brand">
+        <i><Layers /></i>FindingHub
+      </div>
+      <div class="orbit">
+        <div class="core"><Layers :size="60" /></div>
+        <span
+          v-for="(icon, i) in [
+            ShieldAlert,
+            ClipboardCheck,
+            UserRound,
+            LockKeyhole,
+          ]"
+          :key="i"
+          ><component :is="icon"
+        /></span>
+      </div>
+      <div>
+        <h1>让每条发现都有跟进。</h1>
+        <p>在同一处协作、复测并追踪报告交付。</p>
+      </div>
+    </div>
+    <div class="entry">
+      <form @submit.prevent="signIn">
+        <b class="brand"
+          ><i><Layers /></i> FindingHub</b
+        >
+        <h2>欢迎回来</h2>
+        <p>登录 FindingHub 团队工作空间</p>
+        <template v-if="!byToken"
+          ><el-input
+            v-model="username"
+            placeholder="账号"
+            autocomplete="username" /><el-input
+            v-model="password"
+            type="password"
+            placeholder="平台密码"
+            autocomplete="current-password"
+            show-password
+        /></template>
+        <el-input
+          v-else
           type="password"
-          placeholder="平台密码"
-          autocomplete="current-password"
+          v-model="token"
+          placeholder="Web 访问令牌"
           show-password
-      /></template>
-      <el-input
-        v-else
-        type="password"
-        v-model="token"
-        placeholder="Web 访问令牌"
-        show-password
-      /><el-button type="primary" native-type="submit">登录</el-button
-      ><el-button
-        link
-        native-type="button"
-        @click="
-          byToken = !byToken;
-          token = '';
-        "
-        >{{ byToken ? "使用账号密码" : "使用 Web 令牌" }}</el-button
-      >
-    </form>
+        /><el-button type="primary" native-type="submit">登录</el-button
+        ><el-button
+          link
+          native-type="button"
+          @click="
+            byToken = !byToken;
+            token = '';
+          "
+          >{{ byToken ? "使用账号密码" : "使用 Web 令牌" }}</el-button
+        >
+      </form>
+    </div>
   </div>
-  <div v-else class="layout">
+  <div v-else class="layout" :class="{ compact }">
     <aside>
-      <b class="brand"><i>F</i> FindingHub</b>
+      <b class="brand"
+        ><i><Layers /></i> FindingHub</b
+      >
       <el-select v-model="pid" @change="go(0)" placeholder="选择项目"
         ><el-option
           v-for="p in projects"
@@ -432,7 +576,8 @@ const localStorage = window.localStorage,
           :value="p.id"
           :label="p.name + (p.archived ? ' · 已归档' : '')"
       /></el-select>
-      <button @click="createProject">＋ 新建项目</button>
+      <button class="addProject" @click="newProject = true">＋ 新建项目</button
+      ><small>工作空间</small>
       <nav>
         <button
           v-for="(p, i) in pages"
@@ -443,16 +588,40 @@ const localStorage = window.localStorage,
           <el-icon><component :is="icons[i]" /></el-icon>{{ p }}
         </button>
       </nav>
-      <footer>{{ me.name }} <button @click="logout">退出</button></footer>
+      <footer>
+        <span class="avatar">{{ me.name[0].toUpperCase() }}</span
+        ><button @click="go(4)">
+          {{ me.name
+          }}<small>{{ me.admin ? "平台管理员" : "团队成员" }}</small></button
+        ><button aria-label="退出" title="退出" @click="logout">
+          <LogOut :size="17" />
+        </button>
+      </footer>
     </aside>
     <main v-loading="busy">
+      <div class="top">
+        <button aria-label="收起侧栏" @click="compact = !compact">
+          <PanelLeft :size="18" /></button
+        ><span>/</span> {{ project.name || "工作空间" }} <span>/</span
+        >{{ pages[page] }}
+        <div class="spacer" />
+        <button @click="go(4)" class="account">
+          <span class="avatar">{{ me.name[0].toUpperCase() }}</span
+          >{{ me.name }}<ChevronDown :size="14" />
+        </button>
+      </div>
       <header>
         <div>
-          <small>FindingHub　/　{{ project.name || "工作空间" }}</small>
           <h1>{{ pages[page] }}</h1>
+          <small v-if="pid"
+            >{{ roles[project.members?.[me.user]] }}　·　{{
+              Object.keys(project.members || {}).length
+            }}
+            位成员　·　{{ project.timezone }}</small
+          >
         </div>
         <el-button
-          v-if="pid && page < 3"
+          v-if="pid && page < 3 && canWrite"
           :icon="Plus"
           type="primary"
           @click="edit()"
@@ -463,16 +632,52 @@ const localStorage = window.localStorage,
         ><el-button @click="load()">重试</el-button></el-alert
       >
       <el-empty v-else-if="!pid && page !== 4" description="还没有可用项目"
-        ><el-button type="primary" @click="createProject"
+        ><el-button type="primary" @click="newProject = true"
           >新建项目</el-button
         ></el-empty
       >
       <template v-else-if="page < 3">
-        <section v-if="page === 0">
-          <button v-for="(label, k) in queues" :key="k" @click="go(1, k)">
-            {{ label }}<strong>{{ stats[k] || 0 }}</strong>
-          </button>
-        </section>
+        <template v-if="page === 0">
+          <div class="overview">
+            <article>
+              <div class="line">
+                <h3>工作队列</h3>
+                <button @click="go(1)">
+                  全部记录 <ArrowUpRight :size="14" />
+                </button>
+              </div>
+              <section>
+                <button v-for="(label, k) in queues" :key="k" @click="go(1, k)">
+                  <i><component :is="badges[k]" :size="19" /></i>
+                  <div>
+                    {{ label }}<strong>{{ stats[k] || 0 }}</strong>
+                  </div>
+                </button>
+              </section>
+            </article>
+            <article>
+              <div class="line">
+                <h3>新增趋势</h3>
+                <small>近 7 天</small>
+              </div>
+              <div class="chart">
+                <div
+                  v-for="d in trend"
+                  :title="d.day + ' · ' + d.total + ' 条'"
+                >
+                  <b>{{ d.total }}</b>
+                  <div
+                    class="column"
+                    :style="{
+                      height: Math.max(2, (d.total / peak) * 92) + 'px',
+                    }"
+                  ></div>
+                  <small>{{ d.day.slice(5).replace("-", "/") }}</small>
+                </div>
+              </div>
+            </article>
+          </div>
+        </template>
         <article>
           <div class="bar">
             <h3>{{ page === 0 ? "最近记录" : "记录" }} · {{ pool.total }}</h3>
@@ -495,6 +700,10 @@ const localStorage = window.localStorage,
                 :label="label"
                 :value="k" /><el-option label="已逾期" value="overdue"
             /></el-select>
+            <el-button @click="advanced = !advanced"
+              ><SlidersHorizontal :size="15" />　筛选
+              {{ Object.keys(activeFilters).length || "" }}</el-button
+            >
             <el-checkbox v-model="arch" @change="load()"
               >含归档与合并</el-checkbox
             ><el-button
@@ -504,13 +713,66 @@ const localStorage = window.localStorage,
               "
               >{{ sort === "asc" ? "最早" : "最新" }}</el-button
             >
-            <el-button @click="localStorage.view = location.search"
+            <el-button
+              @click="
+                localStorage[viewKey] = location.search;
+                ElMessage.success('已保存当前视图');
+              "
               >保存视图</el-button
-            ><el-button @click="location.search = localStorage.view || ''"
+            ><el-button
+              @click="
+                location.search = localStorage[viewKey] || location.search
+              "
               >恢复视图</el-button
             >
           </div>
-          <div class="bar" v-if="ids.length">
+          <div class="bar filters" v-if="advanced">
+            <el-select
+              v-for="(label, k) in { created_by: '提交人', assignee: '认领人' }"
+              clearable
+              :placeholder="label"
+              v-model="filter[k]"
+              ><el-option
+                v-for="(_, id) in project.members"
+                :label="String(id)"
+                :value="id"
+            /></el-select>
+            <el-input
+              placeholder="实际发现者"
+              v-model="filter.discovered_by"
+            /><el-input
+              placeholder="来源引用"
+              v-model="filter.source_ref"
+            /><el-input placeholder="标签，逗号分隔" v-model="filter.tags" />
+            <el-select
+              clearable
+              v-model="filter.report_status"
+              placeholder="排期状态"
+              ><el-option v-for="(v, k) in states" :value="k" :label="v"
+            /></el-select>
+            <el-select
+              clearable
+              v-model="filter.report_id"
+              placeholder="报告批次"
+              ><el-option v-for="r in reports" :value="r.id" :label="r.name"
+            /></el-select>
+            <el-date-picker
+              type="datetime"
+              placeholder="开始（含）"
+              value-format="YYYY-MM-DDTHH:mm:ssZ"
+              v-model="filter.start"
+            /><el-date-picker
+              type="datetime"
+              placeholder="结束（不含）"
+              value-format="YYYY-MM-DDTHH:mm:ssZ"
+              v-model="filter.end"
+            />
+            <el-checkbox v-model="filter.mine">我的库存</el-checkbox
+            ><el-checkbox v-model="filter.unclaimed">无人认领</el-checkbox
+            ><el-button type="primary" @click="load()">应用</el-button
+            ><el-button @click="go(1)">重置</el-button>
+          </div>
+          <div class="bar" v-if="ids.length && canWrite">
             跨页已选 {{ ids.length }} 条
             <el-button @click="bulk('claim_finding')">认领</el-button
             ><el-button @click="bulk('archive_finding')">归档</el-button
@@ -631,7 +893,7 @@ const localStorage = window.localStorage,
           description="在漏洞池选择记录后创建批次"
         />
         <div class="bar" v-for="r in reports">
-          <b>{{ r.name }}</b>{{ r.purpose }} · {{ r.owner }} ·
+          <b>{{ r.name }}</b>{{ purposes[r.purpose] }} · {{ r.owner }} ·
           {{ r.count }} 条　{{
             r.cancelled ? "已取消" : r.states.map((k) => states[k]).join(" / ")
           }}<el-button @click="showReport(r.id)">查看</el-button
@@ -640,70 +902,52 @@ const localStorage = window.localStorage,
           >
         </div>
       </article>
-      <article v-else>
-        <div v-if="pid">
-          <h3>项目成员</h3>
-          <div v-for="(role, user) in project.members">
-            {{ user }} · {{ role }}
-          </div>
-          <div class="bar">
-            <el-button
-              v-for="(v, k) in {
-                lead: '负责人',
-                contributor: '贡献者',
-                reader: '读者',
-                remove: '移除',
-              }"
-              @click="
-                control('member', {
-                  project_id: pid,
-                  user: prompt('用户 ID'),
-                  role: k,
-                })
-              "
-              >{{ v }}</el-button
-            >
-            <el-button
-              @click="
-                settings('update_project', {
-                  timezone: prompt('时区', project.timezone),
-                })
-              "
-              >{{ project.timezone }}</el-button
-            >
-            <el-button
-              @click="
-                settings(
-                  project.archived ? 'restore_project' : 'archive_project',
-                )
-              "
-              >{{ project.archived ? "恢复" : "归档项目" }}</el-button
-            >
-          </div>
-        </div>
-        <h3>访问管理</h3>
-        单文件限制 {{ me.max_bytes / 1000000 }} MB
-        <div class="bar">
-          <el-button
-            v-if="me.admin"
-            @click="control('create_user', { user: prompt('新用户 ID') })"
-            >新建用户</el-button
-          ><el-button
-            v-for="scope in ['read', 'write', 'web']"
-            @click="control('issue', { scope })"
-            >签发 {{ scope }}</el-button
-          >
-        </div>
-        <div v-for="t in tokens" class="bar">
-          {{ t.scope }} · {{ t.id }} · 到期 {{ t.expires.slice(0, 10)
-          }}<el-button
-            :disabled="!!t.revoked"
-            @click="control('revoke', { id: t.id })"
-            >{{ t.revoked ? "已撤销" : "撤销" }}</el-button
-          >
-        </div>
-      </article>
+      <Team
+        v-else
+        :key="pid"
+        :users="users"
+        :me="me"
+        :project="project"
+        :tokens="tokens"
+        :control="control"
+        :logout="logout"
+        :settings="settings"
+      />
     </main>
+    <el-dialog v-model="newProject" title="新建项目" width="min(420px,92vw)"
+      ><form class="stack" @submit.prevent="createProject">
+        <el-input placeholder="项目名称" v-model="projectName" /><el-button
+          type="primary"
+          native-type="submit"
+          >创建项目</el-button
+        >
+      </form></el-dialog
+    >
+    <el-dialog :model-value="!!retest" title="追加复测" @close="retest = null"
+      ><div class="stack" v-if="retest">
+        <el-input placeholder="复测结论" v-model="retest.conclusion" /><el-input
+          type="textarea"
+          placeholder="备注"
+          v-model="retest.notes"
+        /><el-select
+          multiple
+          placeholder="关联附件证据"
+          v-model="retest.evidence"
+          ><el-option
+            v-for="a in detail.attachments"
+            :value="a.id"
+            :label="a.path" /></el-select
+        ><el-checkbox v-model="retest.retest_pending">仍需复测</el-checkbox
+        ><el-button
+          type="primary"
+          @click="
+            act('add_retest', detail, retest);
+            retest = null;
+          "
+          >登记复测</el-button
+        >
+      </div></el-dialog
+    >
     <el-dialog
       :model-value="!!secret"
       title="令牌仅展示一次"
@@ -718,7 +962,7 @@ const localStorage = window.localStorage,
     >
       <template v-if="detail"
         ><small>{{ detail.id }} · v{{ detail.version }}</small>
-        <div class="bar">
+        <div class="bar" v-if="canWrite">
           <el-button @click="edit(detail)">编辑</el-button
           ><el-button
             @click="
@@ -735,7 +979,14 @@ const localStorage = window.localStorage,
             >改派</el-button
           >
           <el-button
-            @click="act('add_retest', detail, { conclusion: prompt('结论') })"
+            @click="
+              retest = {
+                conclusion: '',
+                notes: '',
+                evidence: [],
+                retest_pending: false,
+              }
+            "
             >复测</el-button
           ><el-button
             @click="
@@ -751,15 +1002,22 @@ const localStorage = window.localStorage,
             >撤销合并</el-button
           >
         </div>
+        <p>
+          修复状态 · {{ detail.remediation || "未登记" }}　通报 ·
+          {{ detail.notified_at || "未通报" }}　截止 ·
+          {{ detail.deadline || "未设定" }}
+        </p>
         <div class="pair">
           <pre>{{ detail.content }}</pre>
           <pre v-if="compare">{{ compare.title }}\n{{ compare.content }}</pre>
         </div>
         <div class="bar">
-          <el-button @click="chooseCompare">对比其他记录</el-button
+          <el-button v-if="canWrite" @click="chooseCompare"
+            >对比其他记录</el-button
           ><template v-if="compare"
             ><el-button
               v-for="(v, k) in {
+                recurrence: '复发',
                 possible: '疑似重复',
                 related: '相关',
                 independent: '保持独立',
@@ -826,6 +1084,10 @@ const localStorage = window.localStorage,
           v-model="draft.content"
         /><el-input v-model="draft.tags" placeholder="标签，以逗号分隔" />
         <p>
+          <el-input
+            placeholder="修复状态"
+            v-model="draft.remediation"
+          /><el-checkbox v-model="draft.retest_pending">待复测</el-checkbox>
           通报截止时间
           <el-date-picker type="datetime" v-model="draft.deadline" />
         </p>
@@ -853,6 +1115,16 @@ const localStorage = window.localStorage,
           @drop="reorder(Number(j))"
         >
           {{ i.number }} · {{ i.data.title }} · v{{ i.revision }} ·
+          <el-button
+            v-if="i.status !== 'delivered' && !report.cancelled"
+            link
+            @click="
+              updateReport('remove_report_items', {
+                finding_ids: [i.finding_id],
+              })
+            "
+            >移出</el-button
+          >
           {{ states[i.status]
           }}<el-button
             @click="
@@ -881,220 +1153,4 @@ const localStorage = window.localStorage,
     >
   </div>
 </template>
-<style>
-:root {
-  --el-color-primary: #096e63;
-  --el-color-primary-light-9: #e4f4f0;
-  --el-border-radius-base: 7px;
-  font:
-    14px "Segoe UI",
-    "Microsoft YaHei",
-    sans-serif;
-  color: #142d36;
-  background: #f4f7f9;
-}
-* {
-  box-sizing: border-box;
-}
-.layout {
-  display: grid;
-  grid-template-columns: 222px minmax(0, 1fr);
-  min-height: 100vh;
-}
-aside {
-  background: #112d36;
-  color: #dce9eb;
-  padding: 29px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 21px;
-  letter-spacing: -0.5px;
-  margin-bottom: 18px;
-}
-i:not(.el-icon) {
-  display: grid;
-  place-items: center;
-  background: #64e3bc;
-  color: #112d36;
-  border-radius: 9px;
-  width: 34px;
-  height: 34px;
-  font: bold italic 24px Georgia;
-}
-button {
-  cursor: pointer;
-  color: inherit;
-  background: none;
-  border: 0;
-  font: inherit;
-}
-nav button {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px;
-  width: 100%;
-  border-radius: 8px;
-  margin: 6px 0;
-}
-nav button:hover,
-.active {
-  background: #20505a;
-  color: #85f5d1;
-}
-footer {
-  margin-top: auto;
-  border-top: 1px solid #39515b;
-  padding-top: 20px;
-  display: flex;
-  justify-content: space-between;
-}
-main {
-  padding: 36px clamp(16px, 3vw, 60px);
-  max-width: 1700px;
-  width: 100%;
-  margin: auto;
-  margin-top: 0;
-}
-header,
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-header {
-  justify-content: space-between;
-  margin-bottom: 22px;
-}
-h1 {
-  font-size: 27px;
-  margin: 10px 0;
-}
-small {
-  color: #70828d;
-}
-section {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 14px;
-  margin-bottom: 24px;
-}
-section button,
-article,
-form,
-pre {
-  background: white;
-  border: 1px solid #e1e8ec;
-  border-radius: 12px;
-  padding: 20px;
-  text-align: left;
-}
-section button {
-  color: #596f7a;
-}
-section button:hover {
-  border-color: #29ab91;
-}
-strong {
-  display: block;
-  font-size: 30px;
-  color: #163542;
-  margin-top: 12px;
-}
-section button:first-child strong {
-  color: #07846f;
-}
-.bar {
-  margin: 15px 0;
-}
-.bar .el-input {
-  width: 220px;
-}
-.bar .el-select {
-  width: 128px;
-}
-.bar .el-button + .el-button {
-  margin: 0;
-}
-h3 {
-  margin: 8px auto 8px 0;
-}
-.el-table {
-  --el-table-header-bg-color: #f4f7f9;
-  --el-table-header-text-color: #526771;
-  --el-table-row-hover-bg-color: #f4fbf9;
-}
-.el-table td.el-table__cell {
-  padding: 15px 0;
-}
-.login {
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-  background: #112d36;
-}
-form {
-  width: min(94vw, 390px);
-  padding: 36px;
-}
-form button,
-.el-dialog .el-input,
-.el-textarea {
-  margin-top: 14px;
-  margin-bottom: 12px;
-}
-form button {
-  width: 100%;
-}
-pre,
-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.75;
-  background: #f6f9fa;
-  flex: 1;
-  min-width: 0;
-}
-.pair {
-  display: flex;
-  gap: 14px;
-}
-@media (max-width: 1100px) {
-  section {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-@media (max-width: 760px) {
-  .layout {
-    display: block;
-  }
-  aside {
-    padding: 10px;
-  }
-  nav {
-    display: flex;
-    overflow: auto;
-  }
-  nav button {
-    white-space: nowrap;
-    padding: 7px;
-    gap: 4px;
-  }
-  .brand {
-    margin: 0;
-  }
-  section {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  article {
-    padding: 10px;
-  }
-}
-</style>
+<style src="./workspace.css"></style>

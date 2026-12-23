@@ -1,5 +1,6 @@
 from .db import digest
 import io, json, secrets, zipfile
+from .storage import store
 from .service import (
     Error,
     check,
@@ -9,7 +10,6 @@ from .service import (
     now,
     pack,
     require,
-    root,
     safe,
     uid,
     version,
@@ -146,14 +146,6 @@ def report(p, n, a, user, lead):
     return pack(r, "id", "version", "cancelled")
 
 
-def read_blob(b):
-    path = root / b["id"]
-    check(path.is_file() and not path.is_symlink(), "missing_file", 409)
-    raw = path.read_bytes()
-    check(len(raw) == b["size"] and digest(raw) == b["sha256"], "integrity", 409)
-    return raw
-
-
 def ticket(p, b, user, kind):
     key = secrets.token_urlsafe(32)
     expires = now(10 / 1440)
@@ -170,7 +162,7 @@ def ticket(p, b, user, kind):
 def bundle(p, rows, output=False):
     check(0 < len(rows) <= 100)
     manifest = dict(schema_version=1, items=[], missing=[])
-    buffer = io.BytesIO()
+    buffer = output or io.BytesIO()
     size = 0
     count = 0
     with zipfile.ZipFile(buffer, "w") as z:
@@ -198,7 +190,9 @@ def bundle(p, rows, output=False):
                 count += 1
                 check(size <= maximum * 5 and count <= 500, "quota", 413)
                 try:
-                    raw = read_blob(b)
+                    store.verify(b) if output else check(
+                        store.path(b["id"]).is_file(), "missing_file", 409
+                    )
                 except Error:
                     entry["missing"].append(b["path"])
                     continue
@@ -206,13 +200,14 @@ def bundle(p, rows, output=False):
                     pack(b, "path", "size", "sha256", "id", "media_type")
                 )
                 if output:
-                    z.writestr(folder + b["path"], raw)
+                    with z.open(folder + b["path"], "w") as dest:
+                        store.copy(b, dest)
             manifest["missing"] += entry["missing"]
         if output:
             z.writestr(
                 "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2)
             )
-    return buffer.getvalue() if output else manifest
+    return manifest
 
 
 def transfer(p, n, a, user):
@@ -239,7 +234,7 @@ def transfer(p, n, a, user):
         b = get(files, a["attachment_id"])
         if n == "complete_upload":
             require(user == b["user"])
-            read_blob(b)
+            store.verify(b)
             b["status"] = "complete"
             return dict(attachment_id=b["id"])
         if not b.get("bound"):
@@ -247,8 +242,19 @@ def transfer(p, n, a, user):
         return ticket(p, b, user, "download")
     if n == "get_export":
         job = get(p["exports"], a["export_id"])
+        if job.get("status") == "ready" and (
+            not store.path(job["id"] + ".zip").is_file() or job["expires"] < now()
+        ):
+            job.update(status="queued", progress=0)
+        if not job.get("status"):
+            job.update(status="queued", progress=0)
+        if job["status"] != "ready":
+            return pack(job, "status", "progress", "error")
         return dict(
-            status="ready", **bundle(p, job["rows"]), **ticket(p, job, user, "export")
+            status="ready",
+            progress=100,
+            **job["manifest"],
+            **ticket(p, job, user, "export"),
         )
     if n == "export_report":
         rows = get(p["reports"], a["report_id"])["items"]
@@ -257,5 +263,7 @@ def transfer(p, n, a, user):
         rows = [snapshot(get(p["findings"], fid)) for fid in a["finding_ids"]]
     manifest = bundle(p, rows)
     k = uid()
-    p["exports"][k] = dict(id=k, rows=deepcopy(rows))
+    p["exports"][k] = dict(
+        id=k, rows=deepcopy(rows), status="queued", progress=0, created_at=now()
+    )
     return dict(export_id=k, missing=manifest["missing"])

@@ -157,6 +157,12 @@ def test_story(hub, tmp_path):
     info = asyncio.run(
         remote(a, "get_export", project_id=pid, export_id=job["export_id"])
     )
+    for _ in range(100):
+        if info["status"] != "queued":
+            break
+        time.sleep(0.1)
+        info = api("get_export", export_id=job["export_id"])
+    assert info["status"] == "ready", info
     assert c.get(info["url"], headers=headers(other)).status_code == 403
     z = zipfile.ZipFile(io.BytesIO(c.get(info["url"], headers=headers(a)).content))
     for j in [2, 3]:
@@ -325,3 +331,173 @@ def test_admin_login(hub):
     assert c.post("/api/v1/findings/get_context", headers=h, json={}).json()["admin"]
     assert c.post("/api/v1/control/logout", headers=h, json={}).is_success
     assert c.post("/api/v1/findings/get_context", headers=h, json={}).status_code == 401
+
+
+def test_dsh(hub):
+    c, users, keys, web, pid, api = hub
+    subprocess.run(
+        ["node", "tests/clients/bridge.mjs"],
+        check=True,
+        timeout=30,
+        env={
+            "PATH": os.environ["PATH"],
+            "SYSTEMROOT": os.getenv("SYSTEMROOT", ""),
+            "HUB_URL": url + "/mcp",
+            "FINDINGHUB_TOKEN": keys[0],
+            "PROJECT_ID": pid,
+        },
+    )
+
+
+def test_accounts(hub):
+    c, users, keys, web, pid, api = hub
+
+    def login(name, pw, code=200):
+        r = c.post("/api/v1/login", json=dict(username=name, password=pw))
+        assert r.status_code == code, r.status_code
+        return r.json().get("token")
+
+    admin = login("admin", test_password)
+
+    def ctrl(key, op, code=200, **args):
+        r = c.post("/api/v1/control/" + op, headers=headers(key), json=args)
+        assert r.status_code == code, (op, r.status_code)
+        return r.json()
+
+    user = "member-" + uid()[:6]
+    pw = uid()
+    ctrl(admin, "create_user", user=user, password=pw)
+    member = login(user, pw)
+    ctrl(member, "users", 403)
+    ctrl(web, "member", project_id=pid, user=user, role="reader")
+    key = ctrl(member, "issue", scope="write")["token"]
+    api("get_statistics", key)
+    api("create_finding", key, 403, content="denied")
+    ctrl(web, "member", project_id=pid, user=user, role="contributor")
+    row = api("create_finding", key, content="member data")
+    ctrl(web, "member", project_id=pid, user=user, role="remove")
+    api("get_finding", key, 404, finding_id=row["id"])
+    nextpw = uid()
+    ctrl(member, "change_password", current_password=pw, password=nextpw)
+    ctrl(member, "tokens", 401)
+    login(user, pw, 401)
+    member = login(user, nextpw)
+    ctrl(admin, "disable", user=user)
+    ctrl(member, "tokens", 401)
+    login(user, nextpw, 401)
+    ctrl(admin, "enable", user=user)
+    ctrl(admin, "reset_password", user=user, password=pw)
+    login(user, pw)
+
+
+def test_batches(hub):
+    c, users, keys, web, pid, api = hub
+    x, y = [
+        api("create_finding", content="schedule", retest_pending=True)["id"]
+        for _ in range(2)
+    ]
+    items = [dict(finding_id=k, expected_version=1) for k in (x, y)]
+    api("batch_manage_findings", action="claim", dry_run=True, items=items)
+    api("batch_manage_findings", action="claim", items=items)
+    api(
+        "batch_manage_findings",
+        action="archive",
+        items=[dict(finding_id=x, expected_version=2), items[1]],
+        code=409,
+    )
+    assert not api("get_finding", finding_id=x)["archived"]
+    r = api("create_report", purpose="regular", name="test", finding_ids=[x, y])["id"]
+    api("create_report", purpose="regular", name="conflict", finding_ids=[x], code=409)
+    api(
+        "update_report_items",
+        report_id=r,
+        expected_version=1,
+        order=[y, x],
+        items=[dict(finding_id=x, status="drafted")],
+    )
+    api(
+        "update_report_items",
+        report_id=r,
+        expected_version=2,
+        items=[dict(finding_id=x, status="planned")],
+        code=409,
+    )
+    api(
+        "update_report_items",
+        report_id=r,
+        expected_version=2,
+        items=[dict(finding_id=x, status="planned")],
+        reason="more evidence",
+    )
+    assert api("get_report", report_id=r)["items"][0]["finding_id"] == y
+    api("update_report_status", report_id=r, expected_version=3, status="cancelled")
+    api("create_report", purpose="regular", name="again", finding_ids=[x])
+    api(
+        "add_retest",
+        finding_id=x,
+        expected_version=2,
+        conclusion="partial",
+        retest_pending=True,
+    )
+    api("add_retest", finding_id=x, expected_version=3, conclusion="complete")
+    assert len(api("list_retests", finding_id=x)["items"]) == 2
+    assert api("search_findings", queue="retest", keyword="schedule")["total"] == 1
+    assert any(
+        e["result"] == "invalid_transition" for e in api("get_activity")["items"]
+    )
+
+
+def test_web_team(hub, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    c, users, keys, web, pid, api = hub
+    username = "editor" + uid()[:4]
+    pw = uid()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            channel="chrome"
+            if sys.platform == "win32" or shutil.which("google-chrome")
+            else None
+        )
+
+        def login(name, password):
+            page = browser.new_page(viewport={"width": 1440, "height": 940})
+            page.set_default_timeout(5500)
+            page.goto(url)
+            if os.getenv("QA_SCREENSHOT"):
+                page.screenshot(path="data/login.png")
+            page.get_by_placeholder("账号", exact=True).fill(name)
+            page.get_by_placeholder("平台密码").fill(password)
+            page.get_by_role("button", name="登录", exact=True).click()
+            page.locator("nav").wait_for()
+            return page
+
+        page = login("admin", test_password)
+        page.locator("aside .addProject").click()
+        name = "研发中心" + uid()[:4]
+        page.get_by_placeholder("项目名称").fill(name)
+        page.get_by_text("创建项目", exact=True).click()
+        page.get_by_text("新增记录").wait_for()
+        page.locator("nav button").last.click()
+        page.get_by_role("tab", name="用户管理").click()
+        page.get_by_text("新建用户", exact=True).first.click()
+        page.get_by_placeholder("用户账号").fill(username)
+        page.get_by_placeholder("新密码，至少 8 位").fill(pw)
+        page.get_by_text("保存账号").click()
+        page.get_by_text(username, exact=True).first.wait_for()
+        page.get_by_role("tab", name="项目成员").click()
+        page.locator(".team .el-select__input:visible").first.click()
+        page.locator(".el-select-dropdown__item").filter(has_text=username).last.click()
+        page.get_by_text("添加成员").click()
+        page.locator(".person").filter(has_text=username).first.wait_for()
+        second = login(username, pw)
+        second.get_by_text("新增记录").click()
+        second.get_by_placeholder("标题（可选）").fill("订单资料复核")
+        second.get_by_placeholder("只提交已选片段").fill("example")
+        second.get_by_text("保存记录").click()
+        second.get_by_text("订单资料复核", exact=True).first.wait_for()
+        page.locator("nav button").first.click()
+        page.get_by_text("订单资料复核", exact=True).first.wait_for()
+        if os.getenv("QA_SCREENSHOT"):
+            page.screenshot(path="data/dashboard.png")
+        browser.close()

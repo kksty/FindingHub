@@ -30,7 +30,16 @@ def register(name, desc, args="", kind="read"):
 types = {
     **dict.fromkeys(["expected_version", "revision", "size", "limit", "round"], int),
     **dict.fromkeys(
-        ["mine", "unclaimed", "include_archived", "dry_run", "partial", "confirm"], bool
+        [
+            "retest_pending",
+            "mine",
+            "unclaimed",
+            "include_archived",
+            "dry_run",
+            "partial",
+            "confirm",
+        ],
+        bool,
     ),
     **dict.fromkeys(
         ["tags", "attachment_ids", "missing", "finding_ids", "order", "evidence"],
@@ -38,6 +47,7 @@ types = {
     ),
     **dict.fromkeys(["deadline", "notified_at", "start", "end"], AwareDatetime),
     "metadata": dict,
+    "action": Literal["claim", "release", "archive", "restore"],
     "items": list[dict],
     "purpose": Literal["regular", "urgent", "summary", "retest"],
     "status": Literal["planned", "drafted", "reviewed", "delivered", "cancelled"],
@@ -74,7 +84,7 @@ for n, d in [
     ("list_retests", "复测记录"),
 ]:
     register(n, d, "finding_id")
-edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notified_at?"
+edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notified_at? retest_pending? remediation?"
 change = "finding_id expected_version "
 write(
     "create_finding",
@@ -104,7 +114,9 @@ write(
 )
 write("undo_merge", "撤销映射", change + "reason")
 write("restore_revision", "根据旧版创建修订", change + "revision")
-write("add_retest", "追加复测结论", change + "conclusion notes? evidence?")
+write(
+    "add_retest", "追加复测结论", change + "conclusion notes? evidence? retest_pending?"
+)
 write(
     "prepare_upload",
     "取得相对 PUT 地址，仅向同源传输，不发送长期凭证",
@@ -113,7 +125,11 @@ write(
 write("complete_upload", "核对摘要并取得附件编号", "attachment_id")
 write("prepare_download", "申请短期同源下载地址，下载仍需认证", "attachment_id")
 write("export_findings", "打包选中原件，不改变交付状态", "finding_ids")
-register("get_export", "查看清单和短期同源下载地址，下载仍需认证", "export_id")
+register(
+    "get_export",
+    "轮询状态 queued/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证",
+    "export_id",
+)
 write(
     "create_report",
     "按当前版本原子组批，regular 为常规",
@@ -139,3 +155,130 @@ for n, a, d in [
 write("export_report", "按批次快照打包，不改变交付", "report_id")
 register("get_activity", "最近100次操作", "finding_id?")
 register("get_statistics", "项目库存、贡献与交付数量")
+
+write(
+    "batch_manage_findings",
+    "原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version",
+    "action items dry_run? partial?",
+)
+
+
+def output_schema(name):
+    fields = "id version"
+    if name.startswith(("list_", "batch_")) or name == "get_activity":
+        fields = "items"
+    if name == "search_findings":
+        fields = "items total next_cursor"
+    if name == "get_context":
+        fields = "user name admin scope max_bytes timezone"
+    if name == "get_statistics":
+        fields = "unique contributions notified delivered unscheduled claimed review duplicate due retest overdue trend"
+    if name == "get_project" or name in [
+        "update_project",
+        "archive_project",
+        "restore_project",
+    ]:
+        fields += " name archived timezone members convention"
+    if name == "get_finding":
+        fields += " title content metadata tags discoveries relations attachments revisions retests reports missing"
+    if name == "get_report":
+        fields += " name owner purpose items history cancelled"
+    if name.endswith("_finding") or name in [
+        "restore_revision",
+        "add_discovery",
+        "add_retest",
+        "link_findings",
+        "undo_merge",
+    ]:
+        fields += " number missing assignee"
+    if name == "merge_findings":
+        fields += " source target contributions attachments"
+    if name == "prepare_upload":
+        fields = "attachment_id method url expires"
+    if name == "complete_upload":
+        fields = "attachment_id"
+    if name == "prepare_download":
+        fields = "method url expires"
+    if name.startswith("export_"):
+        fields = "export_id missing"
+    if name == "get_export":
+        fields = "status progress items missing error url method expires"
+
+    def datatype(k):
+        if (
+            k
+            in "total version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue progress".split()
+        ):
+            return "integer"
+        if k in "admin cancelled".split():
+            return "boolean"
+        if (
+            k
+            in "items missing tags discoveries relations attachments revisions retests reports history".split()
+        ):
+            return "array"
+        if k in "metadata members trend".split():
+            return "object"
+        return "string"
+
+    props = {k: {"type": [datatype(k), "null"]} for k in fields.split()}
+    props["request_id"] = {"type": "string"}
+    return dict(
+        type="object",
+        properties=props,
+        required=["request_id"],
+        additionalProperties=True,
+    )
+
+
+def tool_description(name):
+    model = catalog[name]
+    role = "项目成员"
+    if "idempotency_key" in model.model_fields:
+        role = "贡献者或负责人"
+    if name in (
+        "assign_finding",
+        "merge_findings",
+        "undo_merge",
+        "restore_revision",
+        "restore_finding",
+        "archive_project",
+        "restore_project",
+        "update_project",
+    ):
+        role = "项目负责人"
+    if name in ("list_projects", "get_context", "create_project"):
+        role = "登录用户"
+    if name == "prepare_download":
+        role = "项目成员"
+    import json
+
+    example = {
+        k: {
+            "items": [{"finding_id": "ID", "expected_version": 1}],
+            "finding_ids": ["ID"],
+            "purpose": "regular",
+            "status": "drafted",
+            "action": "claim",
+            "relation": "possible",
+            "size": 128,
+            "revision": 1,
+            "expected_version": 1,
+            "idempotency_key": "unique-01",
+        }.get(k, "ID")
+        for k, f in model.model_fields.items()
+        if f.is_required()
+    }
+    if name == "create_finding":
+        example["content"] = "虚构片段"
+    if name == "batch_create_findings":
+        example["items"] = [{"content": "虚构片段"}]
+    if name == "prepare_upload":
+        example.update(path="images/a.png", media_type="image/png", sha256="0" * 64)
+    return (
+        descriptions[name]
+        + "。"
+        + role
+        + "。示例 "
+        + json.dumps(example, ensure_ascii=False)
+    )

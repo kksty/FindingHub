@@ -1,0 +1,171 @@
+"""Persistence boundary for the project transaction. No aggregate JSON copies on disk."""
+
+from copy import deepcopy
+from sqlalchemy import (
+    Table,
+    Column,
+    String,
+    Integer,
+    JSON,
+    MetaData,
+    ForeignKey,
+    Index,
+    select,
+    delete,
+    insert,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from .db import Project
+
+schema = MetaData()
+Project.__table__.to_metadata(schema)
+accounts = Table(
+    "accounts",
+    schema,
+    Column("user_id", String, primary_key=True),
+    Column("password_hash", String, nullable=False),
+)
+children = ("discoveries", "revisions", "relations", "retests")
+collections = {
+    "findings": "findings",
+    "reports": "reports",
+    "attachments": "files",
+    "export_jobs": "exports",
+}
+tables = {}
+for name in ["memberships", *collections, *children, "report_items"]:
+    t = Table(
+        name,
+        schema,
+        Column("project_id", String, ForeignKey("projects.id"), primary_key=True),
+        Column("parent", String, primary_key=True),
+        Column("key", String, primary_key=True),
+        Column("position", Integer, nullable=False),
+        Column("payload", JSON().with_variant(JSONB, "postgresql"), nullable=False),
+    )
+    tables[name] = t
+    Index("ix_" + name + "_key", t.c.project_id, t.c.key)
+
+
+def records(p):
+    for user, role in p["members"].items():
+        yield "memberships", "", user, 0, {"role": role}
+    for table, attr in collections.items():
+        for k, obj in p[attr].items():
+            nested = (
+                children
+                if table == "findings"
+                else ("items",)
+                if table == "reports"
+                else ()
+            )
+            yield (
+                table,
+                "",
+                k,
+                0,
+                {field: v for field, v in obj.items() if field not in nested},
+            )
+            for group in nested:
+                for pos, item in enumerate(obj[group]):
+                    if group == "items":
+                        key = item["finding_id"]
+                    elif group == "relations":
+                        key = item["target_id"]
+                    else:
+                        key = str(item.get("id", item.get("version", pos)))
+                    yield (
+                        "report_items" if group == "items" else group,
+                        k,
+                        key,
+                        pos,
+                        item,
+                    )
+
+
+def split(p):
+    header = {k: v for k, v in p.items() if k not in (*collections.values(), "members")}
+    rows = {(t, parent, key): (pos, value) for t, parent, key, pos, value in records(p)}
+    return header, rows
+
+
+def sync(db, p, old):
+    header, current = split(p)
+    added = {}
+    for key in old.keys() - current.keys():
+        table, parent, k = key
+        t = tables[table]
+        db.execute(
+            delete(t).where(
+                t.c.project_id == p["id"], t.c.parent == parent, t.c.key == k
+            )
+        )
+    for key, (pos, value) in current.items():
+        table, parent, k = key
+        if key not in old:
+            added.setdefault(table, []).append(
+                dict(
+                    project_id=p["id"],
+                    parent=parent,
+                    key=k,
+                    position=pos,
+                    payload=value,
+                )
+            )
+        elif old[key] != (pos, value):
+            t = tables[table]
+            db.execute(
+                update(t)
+                .where(t.c.project_id == p["id"], t.c.parent == parent, t.c.key == k)
+                .values(position=pos, payload=value)
+            )
+    for name, rows in added.items():
+        db.execute(insert(tables[name]), rows)
+    return header
+
+
+def load(db, header, summary=False, files_only=False):
+    p = {**header, "members": {}, **{k: {} for k in collections.values()}}
+    original = {}
+    for name, t in tables.items():
+        if files_only and name not in ["memberships", "attachments"]:
+            continue
+        if summary and name in ["revisions", "attachments", "export_jobs"]:
+            continue
+        q = select(t).where(t.c.project_id == header["id"]).order_by(t.c.position)
+        for r in db.execute(q):
+            value = r.payload
+            original[name, r.parent, r.key] = (r.position, value)
+            if name == "memberships":
+                p["members"][r.key] = value["role"]
+            elif name in collections:
+                p[collections[name]][r.key] = dict(value)
+                if name == "findings":
+                    p["findings"][r.key].update({k: [] for k in children})
+                if name == "reports":
+                    p["reports"][r.key]["items"] = []
+            elif name == "report_items":
+                p["reports"][r.parent]["items"].append(value)
+            else:
+                p["findings"][r.parent][name].append(value)
+    return p, original
+
+
+def fetch(s, row, **kw):
+    p, original = load(s.connection(), row.data, **kw)
+    row.original = original
+    return deepcopy(p) if not kw.get("summary") else p
+
+
+def save(s, row, p):
+    row.data = sync(s.connection(), p, row.original)
+
+
+def mine(s, user):
+    m = tables["memberships"]
+    return s.execute(
+        select(Project.data, m.c.payload)
+        .join_from(Project, m, Project.id == m.c.project_id)
+        .where(m.c.key == user)
+    )

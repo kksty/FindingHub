@@ -1,4 +1,4 @@
-from sqlalchemy.orm.attributes import flag_modified
+from .repository import fetch, save
 import asyncio, hmac
 import json
 import os
@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -15,8 +15,9 @@ from mcp.types import CallToolResult, TextContent, Tool
 from sqlalchemy.exc import IntegrityError
 from starlette.routing import Route
 
-from .catalog import catalog, descriptions
+from .catalog import catalog, descriptions, output_schema, tool_description
 from .db import (
+    Receipt,
     Event,
     Project,
     Session,
@@ -31,7 +32,11 @@ from .db import (
 )
 from .dispatch import execute
 from .service import Error, auth, check, get, project, require, root
-from .workflow import bundle, read_blob
+from .storage import store
+from .jobs import worker
+from pathlib import Path
+import hashlib
+from fastapi.responses import FileResponse
 
 server = Server(
     "FindingHub",
@@ -48,17 +53,14 @@ async def tools():
     return [
         Tool(
             name=k,
-            description=descriptions[k],
+            description=tool_description(k),
             inputSchema=v.model_json_schema(),
-            outputSchema={
-                "type": "object",
-                "properties": {"request_id": {"type": "string"}},
-                "required": ["request_id"],
-                "additionalProperties": True,
-            },
+            outputSchema=output_schema(k),
         )
         for k, v in catalog.items()
-        if not read_only or "idempotency_key" not in v.model_fields
+        if not read_only
+        or "idempotency_key" not in v.model_fields
+        or k == "prepare_download"
     ]
 
 
@@ -85,15 +87,15 @@ async def call(name, arguments):
 def cleanup():
     with Session(engine) as s, s.begin():
         for row in s.scalars(select(Project).with_for_update()):
-            p = row.data
+            p = fetch(s, row, files_only=True)
             for k, b in list(p["files"].items()):
                 if not b.get("bound") and b["expires"] < now():
                     (root / k).unlink(missing_ok=True)
                     del p["files"][k]
-                    flag_modified(row, "data")
             p["tickets"] = {
                 k: v for k, v in p["tickets"].items() if v["expires"] > now()
             }
+            save(s, row, p)
 
 
 async def periodic():
@@ -106,10 +108,12 @@ async def periodic():
 async def life(app):
     async with manager.run():
         task = asyncio.create_task(periodic())
+        jobs = asyncio.create_task(worker())
         try:
             yield
         finally:
             task.cancel()
+            jobs.cancel()
 
 
 app = FastAPI(lifespan=life)
@@ -148,6 +152,30 @@ async def gate(req: Request, call_next):
             return await failure(req, e)
         credential.set(key(req))
     response = await call_next(req)
+    if response.status_code >= 400 and (
+        logging_in or req.url.path.startswith(("/api/v1/control/", "/transfer/"))
+    ):
+        with Session(engine) as s, s.begin():
+            try:
+                user = auth(s, key(req))[0].id
+            except Error:
+                user = "anonymous"
+            s.add(
+                Event(
+                    id=uid(),
+                    project="",
+                    user=user,
+                    client="http",
+                    action="login"
+                    if logging_in
+                    else "transfer"
+                    if req.url.path.startswith("/transfer/")
+                    else "control",
+                    resource="",
+                    time=now(),
+                    result=str(response.status_code),
+                )
+            )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -201,36 +229,80 @@ async def invalid(req, e):
     return await failure(req, Error("invalid", 422))
 
 
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError
+from sqlalchemy import update, insert
+from .repository import accounts
+
+hasher = PasswordHasher()
+dummy_hash = hasher.hash(uid())
+
+
+def valid_password(s, user, password):
+    if not isinstance(password, str) or not 1 <= len(password) <= 256:
+        return False
+    if user == "admin":
+        configured = os.getenv("ADMIN_PASSWORD")
+        return bool(
+            configured and hmac.compare_digest(password.encode(), configured.encode())
+        )
+    stored = s.scalar(
+        select(accounts.c.password_hash).where(accounts.c.user_id == user)
+    )
+    try:
+        return hasher.verify(stored or dummy_hash, password) and bool(stored)
+    except VerificationError:
+        return False
+
+
+def reset(s, user, password):
+    check(isinstance(password, str) and 8 <= len(password) <= 256, "password_length")
+    require(user != "admin")
+    hashed = hasher.hash(password)
+    exists = s.scalar(select(accounts.c.user_id).where(accounts.c.user_id == user))
+    if exists:
+        s.execute(
+            update(accounts)
+            .where(accounts.c.user_id == user)
+            .values(password_hash=hashed)
+        )
+    else:
+        s.execute(insert(accounts).values(user_id=user, password_hash=hashed))
+    revoke_all(s, user)
+
+
+def revoke_all(s, user):
+    s.execute(
+        update(Token)
+        .where(Token.user == user, Token.revoked.is_(None))
+        .values(revoked=now())
+    )
+
+
 @app.post("/api/v1/login")
 def login(body: dict):
-    password = os.getenv("ADMIN_PASSWORD")
-    supplied = body.get("password")
-    if (
-        not password
-        or body.get("username") != "admin"
-        or not isinstance(supplied, str)
-        or not hmac.compare_digest(supplied.encode(), password.encode())
-    ):
-        raise Error("unauthorized", 401)
+    username = body.get("username")
+    check(isinstance(username, str) and 0 < len(username) <= 80)
     with Session(engine) as s, s.begin():
-        u = s.get(User, "admin")
+        u = s.get(User, username, with_for_update=True)
+        if not valid_password(s, username, body.get("password")) or (u and u.disabled):
+            raise Error("unauthorized", 401)
         if not u:
+            require(username == "admin")
             s.add(User(id="admin", name="admin", admin=True))
-        else:
-            require(u.admin and not u.disabled)
         s.add(
             Event(
                 id=uid(),
                 project="",
-                user="admin",
+                user=username,
                 client="web",
                 action="login",
-                resource="admin",
+                resource=username,
                 time=now(),
                 result="ok",
             )
         )
-        return issue(s, "admin", "web", 0.5, session=True)
+        return issue(s, username, "web", 0.5, session=True)
 
 
 @app.post("/api/v1/control/{op}")
@@ -239,7 +311,19 @@ def control(op: str, req: Request, body: dict):
         with Session(engine) as s, s.begin():
             u, t = auth(s, key(req))
             require(t.scope == "web")
-            pid = body.get("project_id", "")
+            pid = body.get("project_id", "") if op == "member" else ""
+            dedupe = body.get("idempotency_key")
+            if dedupe and op not in ["users", "tokens"]:
+                identity = digest(json.dumps(["control", op, u.id, dedupe]).encode())
+                fingerprint = hmac.digest(
+                    key(req).encode(),
+                    json.dumps(body, sort_keys=True).encode(),
+                    "sha256",
+                ).hex()
+                prev = s.get(Receipt, identity)
+                if prev:
+                    check(prev.hash == fingerprint, "idempotency_conflict", 409)
+                    return prev.result
             user = body.get("user", u.id)
             result = {"ok": True}
             if op == "logout":
@@ -250,15 +334,41 @@ def control(op: str, req: Request, body: dict):
                 check(
                     isinstance(user, str)
                     and 0 < len(user) < 80
-                    and user not in ["__proto__", "constructor", "prototype"]
+                    and user.strip() == user
+                    and user not in ["admin", "__proto__", "constructor", "prototype"]
                 )
                 s.add(User(id=user, name=user))
-                result = issue(s, user, "web", 30)
+                if "password" in body:
+                    reset(s, user, body["password"])
+                else:
+                    result = issue(s, user, "web", 30)
+            elif op == "users":
+                require(u.admin)
+                return dict(
+                    items=[
+                        dict(id=x.id, name=x.name, admin=x.admin, disabled=x.disabled)
+                        for x in s.scalars(select(User).order_by(User.name))
+                    ]
+                )
+            elif op in ["reset_password", "change_password"]:
+                if op == "change_password":
+                    user = u.id
+                    require(valid_password(s, user, body.get("current_password")))
+                else:
+                    require(u.admin)
+                check(s.get(User, user, with_for_update=True))
+                reset(s, user, body["password"])
+            elif op == "enable":
+                require(u.admin and user != u.id)
+                target = s.get(User, user)
+                check(target)
+                target.disabled = False
             elif op == "disable":
                 require(u.admin and user != u.id)
                 target = s.get(User, user)
                 check(target)
                 target.disabled = True
+                revoke_all(s, user)
             elif op == "issue":
                 scope = body["scope"]
                 days = int(body.get("days", 30))
@@ -279,7 +389,14 @@ def control(op: str, req: Request, body: dict):
                 token.revoked = now()
             elif op == "member":
                 row = project(s, pid, u.id)
-                members = row.data["members"]
+                p = fetch(s, row, files_only=True)
+                members = p["members"]
+                if "expected_version" in body:
+                    check(
+                        body["expected_version"] == p["version"],
+                        "version_conflict",
+                        409,
+                    )
                 require(members[u.id] == "lead" and user != u.id)
                 check(
                     s.get(User, user)
@@ -289,7 +406,8 @@ def control(op: str, req: Request, body: dict):
                     members.pop(user, None)
                 else:
                     members[user] = body["role"]
-                row.data["version"] += 1
+                p["version"] += 1
+                save(s, row, p)
             else:
                 raise Error()
             s.add(
@@ -304,6 +422,14 @@ def control(op: str, req: Request, body: dict):
                     result="ok",
                 )
             )
+            if dedupe:
+                s.add(
+                    Receipt(
+                        id=identity,
+                        hash=fingerprint,
+                        result={k: v for k, v in result.items() if k != "token"},
+                    )
+                )
             return result
     except KeyError, ValueError, TypeError, IntegrityError:
         raise Error("invalid", 400) from None
@@ -312,27 +438,39 @@ def control(op: str, req: Request, body: dict):
 @app.get("/transfer/{pid}/{ticket}")
 @app.put("/transfer/{pid}/{ticket}")
 async def file(req: Request, pid: str, ticket: str):
-    raw = bytearray()
-    if req.method == "PUT":
-        with Session(engine) as s:
-            row = s.get(Project, pid)
-            if not row:
-                raise Error()
-            b = get(row.data["tickets"], digest(ticket.encode()))
-            require(b["kind"] == "upload" and b["expires"] >= now())
-            size = get(row.data["files"], b["id"])["size"]
-        async for chunk in req.stream():
-            raw.extend(chunk)
-            check(len(raw) <= size, "quota", 413)
-    return await asyncio.to_thread(serve_file, req, pid, ticket, raw)
+    if req.method == "GET":
+        return await asyncio.to_thread(serve_file, req, pid, ticket, None)
+    with Session(engine) as s:
+        row = s.get(Project, pid)
+        if not row:
+            raise Error()
+        b = get(row.data["tickets"], digest(ticket.encode()))
+        require(b["kind"] == "upload" and b["expires"] >= now())
+        blob = get(fetch(s, row, files_only=True)["files"], b["id"])
+    temp = store.temporary()
+    try:
+        sha = hashlib.sha256()
+        with temp:
+            async for chunk in req.stream():
+                check(temp.tell() + len(chunk) <= blob["size"], "quota", 413)
+                sha.update(chunk)
+                await asyncio.to_thread(temp.write, chunk)
+            check(
+                temp.tell() == blob["size"] and sha.hexdigest() == blob["sha256"],
+                "integrity",
+                409,
+            )
+        return await asyncio.to_thread(serve_file, req, pid, ticket, temp.name)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
 
 
-def serve_file(req, pid, ticket, raw):
+def serve_file(req, pid, ticket, temp):
     with Session(engine) as s, s.begin():
         row = s.get(Project, pid, with_for_update=True)
         if not row:
             raise Error()
-        p = row.data
+        p = fetch(s, row, files_only=True)
         k = digest(ticket.encode())
         b = get(p["tickets"], k)
         if b["expires"] < now() or b["user"] not in p["members"]:
@@ -345,24 +483,19 @@ def serve_file(req, pid, ticket, raw):
                 and not s.get(User, b["user"]).disabled
             )
             blob = get(p["files"], b["id"])
-            check(
-                len(raw) == blob["size"] and digest(raw) == blob["sha256"],
-                "integrity",
-                409,
-            )
-            with (root / blob["id"]).open("xb") as f:
-                f.write(raw)
+            store.publish(temp, blob["id"])
             del p["tickets"][k]
-            flag_modified(row, "data")
+            save(s, row, p)
             return {"ok": True}
         require(req.method == "GET" and auth(s, key(req))[0].id == b["user"])
-        data = (
-            bundle(p, p["exports"][b["id"]]["rows"], True)
+        path = (
+            store.path(b["id"] + ".zip")
             if b["kind"] == "export"
-            else read_blob(p["files"][b["id"]])
+            else store.verify(p["files"][b["id"]])
         )
-        return Response(
-            data,
+        check(path.is_file(), "missing_file", 409)
+        return FileResponse(
+            path,
             media_type="application/octet-stream",
             headers={"Content-Disposition": "attachment", "Cache-Control": "no-store"},
         )

@@ -1,6 +1,6 @@
 """Run against disposable PostgreSQL, with a second database for recovery."""
 
-import os, subprocess, sys, tempfile, secrets, time, shutil, json, hashlib
+import os, subprocess, sys, tempfile, secrets, time, shutil, hashlib
 from pathlib import Path
 
 
@@ -15,6 +15,7 @@ def output(*args):
 os.environ.pop("DB_PASSWORD", None)
 python = sys.executable
 npm = shutil.which("npm")
+run(npm, "ci", "--ignore-scripts", cwd="tests/clients")
 run(npm, "ci", cwd="frontend")
 run(npm, "run", "build", cwd="frontend")
 run(python, "-m", "ruff", "check", "--select", "F,E9", "backend", "migrations", "tests")
@@ -57,20 +58,25 @@ try:
             *db, "pg_restore", "-U", "postgres", "-e", "-d", "restored", "/tmp/hub.dump"
         )
 
-        def projects(name):
-            return json.loads(
-                output(
-                    *db,
-                    "psql",
-                    "-U",
-                    "postgres",
-                    "-At",
-                    name,
-                    "-c",
-                    "select json_agg(data order by id) from projects",
-                )
-            )
+        from backend.repository import load
+        from backend.db import engine, Project
+        from sqlalchemy import create_engine, select
 
+        def projects(name):
+            db_engine = create_engine(engine.url.set(database=name))
+            with db_engine.begin() as conn:
+                result = [
+                    load(conn, h)[0]
+                    for h in conn.scalars(select(Project.data).order_by(Project.id))
+                ]
+            db_engine.dispose()
+            return result
+
+        original = projects("postgres")
+        # Simulate an installation still on revision 001 using the complete fixture set.
+        run(python, "-m", "alembic", "downgrade", "001")
+        run(*migrate)
+        assert projects("postgres") == original
         restored = projects("restored")
         assert restored == projects("postgres")
         files = Path(folder) / "restored"

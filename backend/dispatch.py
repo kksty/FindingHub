@@ -1,7 +1,7 @@
 from .db import digest
 from backend.db import Event, Receipt, engine, Session
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from sqlalchemy.orm.attributes import flag_modified
+from .repository import fetch, save, mine, sync, split
 import json
 from datetime import UTC
 
@@ -28,6 +28,35 @@ from .workflow import report, transfer
 
 
 def execute(n, args, key, client):
+    try:
+        return _execute(n, args, key, client)
+    except Error as exc:
+        with Session(engine) as s, s.begin():
+            try:
+                u, _ = auth(s, key)
+            except Error:
+                raise exc
+            pid = args.get("project_id", "")
+            try:
+                project(s, pid, u.id, False)
+            except Error:
+                pid = ""
+            s.add(
+                Event(
+                    id=exc.body["request_id"],
+                    user=u.id,
+                    client=client,
+                    action=n if n in catalog else "unknown",
+                    project=pid,
+                    resource=str(args.get("finding_id", ""))[:36] if pid else "",
+                    time=now(),
+                    result=exc.body["code"],
+                )
+            )
+        raise
+
+
+def _execute(n, args, key, client):
     rid = uid()
     try:
         model = catalog[n](**args)
@@ -40,18 +69,28 @@ def execute(n, args, key, client):
             u, t = auth(s, key)
             user = u.id
             require(t.scope == "web" if client == "web" else t.scope != "web")
-            if write:
+            if write and n != "prepare_download":
                 require(t.scope != "read")
             pid = a.get("project_id", "")
             if n == "create_project" and not a["name"].strip():
                 raise Error("invalid", 400)
             if pid:
                 row = project(s, pid, user, write or n == "get_export")
-                p = row.data
+                p = fetch(
+                    s,
+                    row,
+                    summary=n
+                    in (
+                        "search_findings",
+                        "get_statistics",
+                        "get_activity",
+                        "get_project",
+                    ),
+                )
                 lead = p["members"][user] == "lead"
                 if write:
                     require(
-                        p["members"][user] != "reader"
+                        (p["members"][user] != "reader" or n == "prepare_download")
                         and (
                             not p["archived"]
                             or n
@@ -83,11 +122,10 @@ def execute(n, args, key, client):
                 out = dict(
                     items=[
                         dict(
-                            **pack(x.data, "id", "name", "archived", "version"),
-                            role=x.data["members"][user],
+                            **pack(header, "id", "name", "archived", "version"),
+                            role=membership["role"],
                         )
-                        for x in s.scalars(select(Project))
-                        if user in x.data["members"]
+                        for header, membership in mine(s, user)
                     ]
                 )
             elif n == "create_project":
@@ -105,7 +143,9 @@ def execute(n, args, key, client):
                     tickets={},
                     exports={},
                 )
-                s.add(Project(id=pid, data=p))
+                s.add(Project(id=pid, data=split(p)[0]))
+                s.flush()
+                sync(s.connection(), p, {})
                 out = pack(p, "id", "version", "name")
             elif not pid:
                 raise Error()
@@ -140,7 +180,19 @@ def execute(n, args, key, client):
                 out = search(p, a, user)
             elif n == "get_statistics":
                 fs = list(p["findings"].values())
+                from datetime import datetime, timedelta
+
+                zone = ZoneInfo(p["timezone"])
+                today = datetime.now(zone).date()
+                trend = {str(today - timedelta(days=i)): 0 for i in reversed(range(7))}
+                for f in fs:
+                    day = str(
+                        datetime.fromisoformat(f["created_at"]).astimezone(zone).date()
+                    )
+                    if day in trend:
+                        trend[day] += 1
                 out = dict(
+                    trend=trend,
                     unique=search(p, {}, user)["total"],
                     contributions=sum(len(f["discoveries"]) for f in fs),
                     notified=sum(bool(f.get("notified_at")) for f in fs),
@@ -195,7 +247,7 @@ def execute(n, args, key, client):
                 s.expunge(row)
                 return out
             if pid and n != "create_project" and (write or n == "get_export"):
-                flag_modified(row, "data")
+                save(s, row, p)
             if write:
                 s.add(Receipt(id=h, hash=fingerprint, result=out))
             if n != "get_activity":

@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from .catalog import catalog
+from .repository import tables
 from .db import Project, Token, User, now, uid, token_hash
 
 root = Path(os.getenv("DATA_DIR", "data"))
@@ -53,7 +54,10 @@ def auth(s, key):
 def project(s, pid, user, lock=True):
     q = select(Project).where(Project.id == pid)
     p = s.scalar(q.with_for_update() if lock else q)
-    if not p or user not in p.data["members"]:
+    m = tables["memberships"]
+    if not p or not s.scalar(
+        select(m.c.key).where(m.c.project_id == pid, m.c.key == user)
+    ):
         raise Error()
     return p
 
@@ -145,7 +149,7 @@ def search(p, a, user):
             duplicate=any(x["relation"] == "possible" for x in f["relations"]),
             due=deadline and deadline < now(2) and not f.get("notified_at"),
             overdue=deadline and deadline < now() and not f.get("notified_at"),
-            retest="待复测" in f["tags"] and not f["retests"],
+            retest=f.get("retest_pending", "待复测" in f["tags"] and not f["retests"]),
             pending=status != "delivered",
             unscheduled=status == "unscheduled",
         )
@@ -192,7 +196,7 @@ def finding(p, n, a, user, lead):
     files = p["files"]
     if n.startswith("batch_"):
         check(0 < len(a["items"]) <= 100)
-        op = n[6:-1]
+        op = n[6:-1] if n != "batch_manage_findings" else a["action"] + "_finding"
         results = []
         for row in a["items"]:
             ref = row.get("client_ref")
@@ -304,6 +308,8 @@ def finding(p, n, a, user, lead):
         "missing",
         "deadline",
         "notified_at",
+        "retest_pending",
+        "remediation",
     ]
     if n == "restore_revision":
         old = get({x["version"]: x for x in f["revisions"]}, a["revision"])
@@ -382,6 +388,8 @@ def finding(p, n, a, user, lead):
                 target_id=target["id"],
                 reason=a["reason"],
                 relation=a.get("relation", "merged"),
+                user=user,
+                time=now(),
             )
         ]
     if n == "undo_merge":
@@ -390,8 +398,15 @@ def finding(p, n, a, user, lead):
         f["merged_into"] = None
     if n == "add_retest":
         check(set(a.get("evidence", [])) <= set(f["attachment_ids"]))
+        check(a["conclusion"].strip())
+        f["retest_pending"] = a.get("retest_pending", False)
         f["retests"].append(
-            dict(user=user, time=now(), **pack(a, "conclusion", "notes", "evidence"))
+            dict(
+                id=uid(),
+                user=user,
+                time=now(),
+                **pack(a, "conclusion", "notes", "evidence"),
+            )
         )
     f["version"] += 1
     f["revisions"].append(
@@ -403,6 +418,7 @@ def finding(p, n, a, user, lead):
                 action=n,
                 reason=a.get("reason"),
                 source_version=a.get("revision"),
+                relations=deepcopy(f["relations"]),
             )
         )
     )
