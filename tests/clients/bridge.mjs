@@ -29,6 +29,17 @@ await session(async call=>{
  assert(page.items.some(x=>x.id===row.id))
  assert.equal((await call('get_finding',{project_id,finding_id:row.id})).content,'fictional DSH material')
 })
+await session(async call=>{
+ const write=(name,params)=>call(name,{project_id,...params,idempotency_key:crypto.randomUUID()})
+ const another=await write('create_finding',{content:'separate fictional finding'})
+ const batch=await write('create_report',{name:'DSH status check',purpose:'regular',finding_ids:[row.id,another.id]})
+ const updated=await write('update_report_items',{report_id:batch.id,expected_version:batch.version,items:[{finding_id:row.id,status:'drafted'}]})
+ const result=await call('get_report',{project_id,report_id:batch.id})
+ assert.equal(result.version,updated.version)
+ assert.deepEqual(result.items.map(i=>[i.finding_id,i.status]),[[row.id,'drafted'],[another.id,'planned']])
+ const review=await call('search_findings',{project_id,report_id:batch.id,queue:'review'})
+ assert.deepEqual(review.items.map(item=>item.id),[row.id])
+})
 const client=new Client({name:'findinghub-integration',version:'1'})
 try{
  await client.connect(new StreamableHTTPClientTransport(new URL(url),{requestInit:{headers}}))

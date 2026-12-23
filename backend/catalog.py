@@ -154,12 +154,12 @@ for n, a, d in [
     (
         "update_report_items",
         "items? order? reason? confirm?",
-        'items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本',
+        '仅标记已写进报告的条目，其余保持原状态。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本',
     ),
     (
         "update_report_status",
         "status reason? confirm?",
-        "仅登记已发生的进度，依次 planned drafted reviewed delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled",
+        "仅登记已发生的进度，依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled",
     ),
 ]:
     write(n, d, "report_id expected_version " + a)

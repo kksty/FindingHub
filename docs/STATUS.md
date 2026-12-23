@@ -13,13 +13,13 @@
 | T07 | test_story | 重新连接后库存数量为 5、4、2，独立导出 |
 | T08 | test_story、verify.py | 同名中文路径分别恢复，原图字节与摘要核对 |
 | T09 | test_ticket_and_batch、test_boundaries | 错误字节数后重试、过期链接、缺图清单、预览不入库 |
-| T10 | test_story | 本地写作进程失败保留计划，写出虚构草稿后依次推进，只有确认交付计入交付 |
+| T10 | test_story | 本地写作进程失败保留计划，写出虚构报告后登记已写并依次推进，只有确认交付计入交付 |
 | T11 | test_story | 编辑原文后按旧批次导出固定版本 |
 | T12 | test_story、test_accounts、test_admin_login | 非成员、移除成员、只读角色、禁用、改密、撤销凭证 |
 | T13 | test_browser、test_story | 原始脚本按纯文本呈现，拒绝越界路径。平台不解析执行原文命令 |
 | T14 | test_browser、test_web_team | REST 建记录、MCP 修改、Web 查询，独立浏览器间共享项目 |
 | T15 | verify.py | pg_dump 与 pg_restore 到第二个数据库，检查项目、6 个文件摘要、批次修订引用及过期导出任务恢复 |
-| T16 | tests/clients/bridge.mjs | DSH 0.3.0-rc.4 的实际 Cordis、工具注册和 MCP 插件在两个独立上下文写入、搜索、取回，切换至 JS SDK 1.32.3 读取 |
+| T16 | tests/clients/bridge.mjs | DSH 0.3.0-rc.4 的实际 Cordis、工具注册和 MCP 插件在两个独立上下文写入、搜索、取回，选一条回写已写状态并核对其他条目不变，切换至 JS SDK 1.32.3 读取 |
 | T17 | test_ticket_and_batch、test_race | 仅附件、自由文本均可登记，无强制风险等级 |
 | T18 | test_boundaries、test_batches | 通报与常规排期分离，复测可多次追加，批次可退回及取消 |
 

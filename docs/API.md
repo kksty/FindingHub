@@ -42,8 +42,8 @@
 |get_report|/api/v1/reports/get_report|查固定版本和条目。只读。仅限授权范围|
 |add_report_items|/api/v1/reports/add_report_items|纳入记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |remove_report_items|/api/v1/reports/remove_report_items|移出未交付记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|update_report_items|/api/v1/reports/update_report_items|items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|update_report_status|/api/v1/reports/update_report_status|依次 planned drafted reviewed delivered，交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_items|/api/v1/reports/update_report_items|仅标记已写进报告的条目，其余保持原状态。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_status|/api/v1/reports/update_report_status|依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered，交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |export_report|/api/v1/reports/export_report|按批次快照打包，不改变交付。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
 |get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|

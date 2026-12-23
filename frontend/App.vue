@@ -65,7 +65,7 @@ const purposes: any = {
 const queues = {
   unscheduled: "未安排写作",
   claimed: "我认领的",
-  review: "待审核",
+  review: "已写待审",
   duplicate: "疑似重复",
   due: "通报临期",
   retest: "待复测",
@@ -73,7 +73,7 @@ const queues = {
 const states: Record<string, string> = {
   unscheduled: "未安排",
   planned: "已安排",
-  drafted: "草稿",
+  drafted: "已写",
   reviewed: "已审核",
   delivered: "已交付",
   cancelled: "已取消",
@@ -1331,7 +1331,7 @@ const confirm = window.confirm.bind(window),
             :disabled="!report.items.length"
             @click="shareSelection(report)"
             >复制给 Agent</el-button
-          ><small>批次锁定漏洞资料版本。报告由个人 Agent 和 Skill 生成。</small>
+          ><small>个人 Agent 生成报告后可登记已写。实际交给客户后再登记已交付。</small>
         </div>
         <div
           class="bar"
@@ -1384,7 +1384,7 @@ const confirm = window.confirm.bind(window),
             ]"
             @click="transition(st)"
             >{{
-              st === "cancelled" ? "取消批次" : "登记" + states[st]
+              st === "cancelled" ? "取消批次" : "标记为" + states[st]
             }}</el-button
           >
         </div>
