@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from .catalog import catalog
-from .db import Project, Token, User, digest, now, uid, token_hash
+from .db import Project, Token, User, now, uid, token_hash
 
 root = Path(os.getenv("DATA_DIR", "data"))
 root.mkdir(exist_ok=True)

@@ -1,9 +1,9 @@
+from .db import digest
 import io, json, secrets, zipfile
 from .service import (
     Error,
     check,
     deepcopy,
-    digest,
     get,
     maximum,
     now,

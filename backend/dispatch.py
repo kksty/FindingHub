@@ -1,3 +1,4 @@
+from .db import digest
 from backend.db import Event, Receipt, engine, Session
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm.attributes import flag_modified
@@ -12,7 +13,6 @@ from .service import (
     Project,
     auth,
     check,
-    digest,
     finding,
     maximum,
     now,
