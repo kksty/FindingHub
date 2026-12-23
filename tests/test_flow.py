@@ -256,7 +256,7 @@ def test_merge(hub):
     assert api("get_statistics")["unique"] == before["unique"]
 
 
-def test_browser(hub):
+def test_browser(hub, tmp_path):
     from playwright.sync_api import sync_playwright
     import sys
 
@@ -300,9 +300,35 @@ def test_browser(hub):
         page.get_by_role("button", name="登记漏洞").click()
         page.get_by_placeholder("标题（可选）").fill("虚构资料")
         page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
+        directory = tmp_path / "figures"
+        directory.mkdir()
+        (directory / "demo 1.txt").write_bytes(b"example fixture")
+        page.locator("input[webkitdirectory]").set_input_files(str(directory))
+        page.get_by_label("附件相对路径").wait_for()
+        assert page.get_by_label("附件相对路径").input_value() == "figures/demo 1.txt"
         page.get_by_text("保存记录").click()
         page.get_by_text("虚构资料").first.click()
         page.get_by_text("<script>example</script>", exact=True).first.wait_for()
+        page.get_by_text("对比其他记录", exact=True).click()
+        page.get_by_placeholder("输入编号或标题").fill(cross["number"])
+        page.get_by_role("button", name="查找", exact=True).click()
+        page.locator(".compare-list button").filter(has_text="跨入口更新").click()
+        page.locator(".pair").get_by_text("cross", exact=True).wait_for()
+        page.get_by_text("关闭对比", exact=True).click()
+        page.get_by_text("原始贡献", exact=False).first.click()
+        page.get_by_text("补充来源", exact=True).click()
+        page.get_by_placeholder("仅粘贴获准保存的原始片段").fill(
+            "second independent source"
+        )
+        page.get_by_text("保存贡献", exact=True).click()
+        page.locator(".el-drawer").wait_for(state="hidden")
+        selected = api("search_findings", keyword="虚构资料")["items"][0]
+        info = api("get_finding", finding_id=selected["id"])
+        assert len(info["discoveries"]) == 2
+        ticket = api("prepare_download", attachment_id=info["attachment_ids"][0])
+        assert (
+            c.get(ticket["url"], headers=headers(keys[0])).content == b"example fixture"
+        )
         browser.close()
     result = asyncio.run(
         remote(keys[0], handoff["tool"], **handoff["arguments"], idempotency_key=uid())
@@ -558,4 +584,104 @@ def test_web_team(hub, tmp_path):
         page.get_by_text("订单资料复核", exact=True).first.wait_for()
         if os.getenv("QA_SCREENSHOT"):
             page.screenshot(path="data/dashboard.png")
+        page.get_by_text("我的视图", exact=True).first.click()
+        page.get_by_placeholder("视图名称").fill("本次核对")
+        page.get_by_text("保存视图", exact=True).click()
+        page.locator(".person").filter(has_text="本次核对").wait_for()
+        page.reload()
+        page.get_by_text("我的视图", exact=True).first.click()
+        page.locator(".person").filter(has_text="本次核对").wait_for()
         browser.close()
+
+
+def test_markdown_refs_and_versions(hub):
+    c, users, keys, web, pid, api = hub
+    body = (
+        "![image][screenshot] ![](./folder/a%20b.png) ![](https://example.invalid/ext.png) "
+        + chr(96)
+        + "![](ignore.jpg)"
+        + chr(96)
+        + '\n\n[screenshot]: <./目录/图 1.png> "title"'
+    )
+    first = api("create_finding", content=body, missing=["manual.png"])
+    assert first["missing"] == ["folder/a b.png", "manual.png", "目录/图 1.png"]
+    updated = api(
+        "update_finding", finding_id=first["id"], expected_version=1, content="changed"
+    )
+    assert updated["missing"] == ["manual.png"]
+    restored = api(
+        "restore_revision", finding_id=first["id"], revision=1, expected_version=2
+    )
+    assert restored["version"] == 3 and restored["missing"] == first["missing"]
+    result = api(
+        "update_finding", finding_id=first["id"], content="latest", expected_version=3
+    )
+    assert result["missing"] == ["manual.png"]
+    assert (
+        api("get_finding", finding_id=first["id"])["discoveries"][0]["content"] == body
+    )
+
+    from backend.service import finding
+
+    legacy = api("get_finding", finding_id=first["id"])
+    legacy["revisions"][0].pop("manual_missing")
+    finding(
+        {"findings": {first["id"]: legacy}, "files": {}},
+        "restore_revision",
+        dict(finding_id=first["id"], expected_version=4, revision=1),
+        users[0],
+        True,
+    )
+    assert legacy["manual_missing"] == ["manual.png"]
+
+
+def test_merge_preview_conflict(hub):
+    c, users, keys, web, pid, api = hub
+    x, y = [api("create_finding", content="merge preview")["id"] for _ in range(2)]
+    args = dict(
+        finding_id=x,
+        expected_version=1,
+        target_id=y,
+        expected_target_version=1,
+        reason="duplicate",
+    )
+    preview = api("merge_findings", dry_run=True, **args)
+    assert preview["target_version"] == 1
+    api("update_finding", finding_id=y, expected_version=1, content="new material")
+    api("merge_findings", confirm=True, code=409, **args)
+    assert not api("get_finding", finding_id=x)["merged_into"]
+
+
+def test_private_views(hub):
+    c, users, keys, web, pid, api = hub
+    filters = dict(period="month", queue="incomplete", keyword="核实附件")
+    view = api("save_view", name="本月缺件", filters=filters)
+    assert not api("list_views", keys[1])["items"]
+    api("delete_view", keys[1], 404, view_id=view["id"], expected_version=1)
+    api(
+        "save_view",
+        code=400,
+        name="冲突",
+        filters={**filters, "start": "2025-01-01T00:00:00Z"},
+    )
+    api("save_view", code=409, name="本月缺件", filters={})
+    assert api("search_findings", **filters)["total"] == 0
+    record = api("create_finding", title="核实附件", content="![](local.png)")
+    result = asyncio.run(remote(keys[0], "list_views", project_id=pid))["items"][0]
+    assert result["filters"] == filters
+    found = api("search_findings", **result["filters"])
+    assert found["start"] < found["end"] and found["timezone"]
+    assert (
+        found["items"][0]["id"] == record["id"]
+        and found["items"][0]["missing_count"] == 1
+    )
+    args = dict(view_id=view["id"], expected_version=1)
+    assert (
+        api(
+            "save_view", **args, name="本周缺件", filters={**filters, "period": "week"}
+        )["version"]
+        == 2
+    )
+    api("delete_view", code=409, **args)
+    api("delete_view", view_id=view["id"], expected_version=2)
+    assert not api("list_views")["items"]

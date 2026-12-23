@@ -632,3 +632,44 @@ code {
 .extras[open] summary {
   margin-bottom: 12px;
 }
+
+.pair > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pair small {
+  display: block;
+}
+.compare-list {
+  max-height: 235px;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+}
+.compare-list button {
+  justify-content: flex-start;
+  padding: 8px 12px;
+  border-radius: 7px;
+}
+.compare-list button:hover {
+  background: #f2f1ff;
+}
+.picker {
+  position: relative;
+  overflow: hidden;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--accent);
+}
+.picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.picker:focus-within {
+  outline: 2px solid var(--accent);
+}

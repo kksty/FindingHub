@@ -28,7 +28,17 @@ def register(name, desc, args="", kind="read"):
 
 
 types = {
-    **dict.fromkeys(["expected_version", "revision", "size", "limit", "round"], int),
+    **dict.fromkeys(
+        [
+            "expected_version",
+            "expected_target_version",
+            "revision",
+            "size",
+            "limit",
+            "round",
+        ],
+        int,
+    ),
     **dict.fromkeys(
         [
             "clear_deadline",
@@ -49,6 +59,8 @@ types = {
     ),
     **dict.fromkeys(["deadline", "notified_at", "start", "end"], AwareDatetime),
     "metadata": dict,
+    "filters": dict,
+    "period": Literal["month", "week", "today"],
     "expected_versions": dict[str, int],
     "action": Literal["claim", "release", "archive", "restore"],
     "items": list[dict],
@@ -76,8 +88,8 @@ for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢
     )
 register(
     "search_findings",
-    "摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开",
-    "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref?",
+    "摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
+    "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?",
 )
 for n, d in [
     ("get_finding", "详情与历史"),
@@ -113,11 +125,15 @@ for op, label in zip(
         op + "_finding", label, change + ("assignee reason" if op == "assign" else "")
     )
 write("add_discovery", "追加原始贡献", change + "content source_ref? discovered_by?")
-write("link_findings", "记录关联或保留独立", change + "target_id relation reason")
+write(
+    "link_findings",
+    "记录关联或保留独立",
+    change + "target_id relation reason expected_target_version?",
+)
 write(
     "merge_findings",
     "从属记录映射至 target_id，先 dry_run 再 confirm",
-    change + "target_id reason dry_run? confirm?",
+    change + "target_id reason dry_run? confirm? expected_target_version?",
 )
 write("undo_merge", "撤销映射", change + "reason")
 write("restore_revision", "根据旧版创建修订", change + "revision")
@@ -178,12 +194,25 @@ write(
 )
 
 
+register("list_views", "列出本人在当前项目保存的筛选条件")
+write(
+    "save_view",
+    "保存私人筛选。filters 使用 search_findings 参数，不含项目和分页。覆盖时同时传视图 ID 和版本",
+    "name filters view_id? expected_version?",
+)
+write("delete_view", "删除本人保存的筛选，不删除漏洞", "view_id expected_version")
+
+
 def output_schema(name):
     fields = "id version"
     if name.startswith(("list_", "batch_")) or name == "get_activity":
         fields = "items"
     if name == "search_findings":
-        fields = "items total next_cursor"
+        fields = "items total next_cursor start end timezone"
+    if name == "save_view":
+        fields += " name filters updated_at"
+    if name == "delete_view":
+        fields = "id deleted"
     if name == "get_context":
         fields = "user name admin scope max_bytes timezone"
     if name == "get_statistics":
@@ -195,7 +224,7 @@ def output_schema(name):
     ]:
         fields += " name archived timezone members convention"
     if name == "get_finding":
-        fields += " title content metadata tags discoveries relations attachments revisions retests reports missing"
+        fields += " title content metadata tags discoveries relations attachments revisions retests reports report_history missing"
     if name == "get_report":
         fields += " name owner purpose items history cancelled"
     if name.endswith("_finding") or name in [
@@ -207,7 +236,7 @@ def output_schema(name):
     ]:
         fields += " number missing assignee"
     if name == "merge_findings":
-        fields += " source target contributions attachments"
+        fields += " source target contributions attachments target_version reports"
     if name == "prepare_upload":
         fields = "attachment_id method url expires"
     if name == "complete_upload":
@@ -222,17 +251,17 @@ def output_schema(name):
     def datatype(k):
         if (
             k
-            in "total version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue progress".split()
+            in "total version target_version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue progress".split()
         ):
             return "integer"
-        if k in "admin cancelled".split():
+        if k in "admin cancelled deleted".split():
             return "boolean"
         if (
             k
-            in "items missing tags discoveries relations attachments revisions retests reports history".split()
+            in "items missing tags discoveries relations attachments revisions retests reports report_history history".split()
         ):
             return "array"
-        if k in "metadata members trend".split():
+        if k in "metadata members trend filters".split():
             return "object"
         return "string"
 
@@ -264,12 +293,13 @@ def tool_description(name):
         role = "项目负责人"
     if name in ("list_projects", "get_context", "create_project"):
         role = "登录用户"
-    if name == "prepare_download":
+    if name in ("prepare_download", "save_view", "delete_view"):
         role = "项目成员"
     import json
 
     example = {
         k: {
+            "filters": {"mine": True, "unclaimed": True},
             "items": [{"finding_id": "ID", "expected_version": 1}],
             "finding_ids": ["ID"],
             "purpose": "regular",

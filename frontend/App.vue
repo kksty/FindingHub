@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import Team from "./Team.vue";
+import { defineAsyncComponent } from "vue";
+const History = defineAsyncComponent(() => import("./History.vue"));
+const Team = defineAsyncComponent(() => import("./Team.vue"));
 import {
   Layers,
   LayoutDashboard,
@@ -16,24 +18,12 @@ import {
   RefreshCcw,
   ArrowUpRight,
   PanelLeft,
-  FolderKanban,
   SlidersHorizontal,
-  ArrowRight,
   LockKeyhole,
-  CheckCircle2,
 } from "lucide-vue-next";
 import { ref, onMounted, computed } from "vue";
 import { ElMessage } from "element-plus";
-import {
-  Grid,
-  Files,
-  Connection,
-  Document,
-  Setting,
-  Search,
-  Plus,
-  FolderOpened,
-} from "@element-plus/icons-vue";
+import { Search, Plus } from "@element-plus/icons-vue";
 const pages = ["我的工作", "漏洞池", "重复审核", "报告批次", "设置"],
   icons = [LayoutDashboard, ShieldAlert, GitCompare, NotebookTabs, Settings2];
 const badges: any = {
@@ -93,6 +83,7 @@ const token = ref(""),
   arch = ref(val("arch") === "true"),
   sort = ref(val("sort") || "desc");
 const filter = ref<any>({
+  period: val("period"),
   assignee: val("assignee"),
   created_by: val("created_by"),
   discovered_by: val("discovered_by"),
@@ -109,7 +100,74 @@ const activeFilters = computed(() =>
   Object.fromEntries(Object.entries(filter.value).filter(([k, v]) => v)),
 );
 const viewKey = computed(() => "hub-view:" + me.value?.user + ":" + pid.value);
+const viewList = ref<any[]>([]),
+  viewDialog = ref(false),
+  viewName = ref(""),
+  viewId = ref("");
+const searchArgs = computed(() => ({
+  ...activeFilters.value,
+  tags: filter.value.tags
+    ? filter.value.tags.split(/[,，]/).filter(Boolean)
+    : undefined,
+  keyword: q.value,
+  queue: queue.value || undefined,
+  sort: sort.value,
+  include_archived: arch.value,
+}));
+function useView(v: any) {
+  const {
+    tags,
+    keyword,
+    queue: k,
+    sort: order,
+    include_archived,
+    ...rest
+  } = v.filters;
+  filter.value = { ...rest, tags: tags?.join(",") || "" };
+  q.value = keyword || "";
+  queue.value = k || "";
+  sort.value = order || "desc";
+  arch.value = !!include_archived;
+  page.value = 1;
+  advanced.value = Object.keys(activeFilters.value).length > 0;
+  viewDialog.value = false;
+  return load();
+}
+async function saveView() {
+  const v = viewList.value.find((x) => x.id === viewId.value);
+  await api(
+    "save_view",
+    {
+      name: viewName.value,
+      filters: searchArgs.value,
+      view_id: v?.id,
+      expected_version: v?.version,
+    },
+    true,
+  );
+  viewName.value = viewId.value = "";
+  viewList.value = (await api("list_views")).items;
+  ElMessage.success("已保存到当前项目的个人视图");
+}
+async function removeView(v: any) {
+  if (!confirm("删除个人视图「" + v.name + "」？漏洞和附件会保留。")) return;
+  await api(
+    "delete_view",
+    { view_id: v.id, expected_version: v.version },
+    true,
+  );
+  viewList.value = viewList.value.filter((x) => x.id !== v.id);
+  if (viewId.value === v.id) viewId.value = viewName.value = "";
+}
+async function showViews() {
+  viewId.value = viewName.value = "";
+  viewList.value = (await api("list_views")).items;
+  viewDialog.value = true;
+}
 const lead = computed(() => project.value.members?.[me.value?.user] === "lead");
+const reader = computed(
+  () => project.value.members?.[me.value?.user] === "reader",
+);
 const canWrite = computed(
   () =>
     project.value.members?.[me.value?.user] !== "reader" &&
@@ -136,7 +194,8 @@ const stats = ref<any>({}),
   report = ref<any>(),
   secret = ref(""),
   draft = ref<any>(),
-  files = ref<File[]>([]),
+  files = ref<{ file: File; path: string; uploaded?: string }[]>([]),
+  saving = ref(false),
   cursor = ref<string[]>([]),
   purpose = ref("regular"),
   drag = ref(0);
@@ -177,7 +236,12 @@ async function api(n: string, a: any = {}, write = false) {
           unauthorized: "凭证无效或已过期",
           forbidden: "权限不足",
           version_conflict: "版本已变化，请刷新后重试",
+          view_exists: "视图名称已存在，可选择覆盖已有视图",
+          conflicting_range: "相对时间和具体日期不能同时使用",
           scheduled: "记录已安排",
+          path_collision: "附件路径重复或冲突",
+          already_merged: "该记录已合并，请刷新",
+          password_length: "密码长度应为 8 到 256 位",
           invalid: "请检查输入内容",
         } as any
       )[data.code] || data.code,
@@ -241,14 +305,7 @@ async function load(next = false) {
     stats.value = await api("get_statistics");
     reports.value = (await api("list_reports")).items;
     pool.value = await api("search_findings", {
-      ...activeFilters.value,
-      tags: filter.value.tags
-        ? filter.value.tags.split(/[,，]/).filter(Boolean)
-        : undefined,
-      keyword: q.value,
-      queue: queue.value || undefined,
-      sort: sort.value,
-      include_archived: arch.value,
+      ...searchArgs.value,
       cursor: cursor.value.at(-1),
     });
   } catch (e: any) {
@@ -308,6 +365,25 @@ function shareSelection(batch?: any) {
         expected_version: batch.version,
       }
     : { project_id: pid.value, ...selection.value };
+  if (reader.value) {
+    const calls = batch
+      ? [
+          {
+            tool: "get_report",
+            arguments: { project_id: pid.value, report_id: batch.id },
+          },
+        ]
+      : items.map((x) => ({
+          tool: "get_finding",
+          arguments: { project_id: pid.value, finding_id: x.finding_id },
+        }));
+    handoff.value = JSON.stringify(
+      { source: "FindingHub", calls, items },
+      null,
+      2,
+    );
+    return;
+  }
   handoff.value = JSON.stringify(
     {
       source: "FindingHub",
@@ -343,10 +419,46 @@ function edit(f?: any) {
     attachment_ids: f?.attachment_ids || [],
   };
 }
+function pickFiles(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const additions = Array.from(input.files || []).map((file) => ({
+    file,
+    path: file.webkitRelativePath || file.name,
+  }));
+  if (additions.some((x) => x.file.size > me.value.max_bytes))
+    ElMessage.error("文件超过单文件限制");
+  else if (
+    files.value.length + additions.length + draft.value.attachment_ids.length >
+    500
+  )
+    ElMessage.error("每条漏洞最多 500 个文件");
+  else files.value.push(...additions);
+  input.value = "";
+}
 async function save() {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    await uploadDraft();
+  } finally {
+    saving.value = false;
+  }
+}
+async function uploadDraft() {
   const d = draft.value,
     attachment_ids = [...d.attachment_ids];
-  for (const file of files.value) {
+  const paths = [
+    ...(detail.value?.attachments || []).map((b) => b.path),
+    ...files.value.map((f) => f.path),
+  ].map((path) => path.normalize().toLowerCase());
+  if (new Set(paths).size !== paths.length)
+    throw Error("存在同名附件，请先调整相对路径");
+  for (const item of files.value) {
+    if (item.uploaded) {
+      attachment_ids.push(item.uploaded);
+      continue;
+    }
+    const file = item.file;
     const sha256 = Array.from(
       new Uint8Array(
         await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
@@ -356,15 +468,16 @@ async function save() {
       .join("");
     const up = await api(
       "prepare_upload",
-      { path: file.name, size: file.size, media_type: file.type, sha256 },
+      { path: item.path, size: file.size, media_type: file.type, sha256 },
       true,
     );
     if (!(await fetch(up.url, { method: "PUT", body: file })).ok)
       throw Error("文件传输失败");
     await api("complete_upload", { attachment_id: up.attachment_id }, true);
+    item.uploaded = up.attachment_id;
     attachment_ids.push(up.attachment_id);
   }
-  await api(
+  const saved = await api(
     d.id ? "update_finding" : "create_finding",
     {
       finding_id: d.id,
@@ -385,12 +498,18 @@ async function save() {
     },
     true,
   );
+  if (saved.missing?.length)
+    ElMessage.warning("已保存，仍缺少 " + saved.missing.join("、"));
+  else ElMessage.success("已保存 " + saved.number);
   draft.value = detail.value = null;
   await load();
 }
 async function open(id: string) {
   detail.value = await api("get_finding", { finding_id: id });
   compare.value = null;
+  comparing.value = false;
+  candidates.value = [];
+  activity.value = [];
   activity.value = (await api("get_activity", { finding_id: id })).items;
 }
 async function act(n: string, f: any, extra: any = {}) {
@@ -432,6 +551,7 @@ async function link(n: string) {
     finding_id: f.id,
     expected_version: f.version,
     target_id,
+    expected_target_version: compare.value.version,
     reason,
   };
   if (n === "merge_findings") {
@@ -442,11 +562,15 @@ async function link(n: string) {
           r.contributions +
           " 条贡献和 " +
           r.attachments.length +
-          " 份附件，确认？",
+          " 份附件。历史批次 " +
+          (r.reports.join("、") || "无") +
+          "。确认合并至 " +
+          compare.value.number +
+          "？",
       )
     )
-      await act(n, f, { target_id, reason, confirm: true });
-  } else await act("link_findings", f, { target_id, reason, relation: n });
+      await act(n, f, { ...args, confirm: true });
+  } else await act("link_findings", f, { ...args, relation: n });
 }
 const exportProgress = ref<number>();
 async function download(n: string, args: any, name = "FindingHub.zip") {
@@ -609,9 +733,38 @@ async function appendToReport(id: string) {
   );
   go(3);
 }
+const comparing = ref(false),
+  candidates = ref<any[]>([]),
+  compareCursor = ref<string>(),
+  compareQuery = ref("");
+async function searchCompare(more = false) {
+  const id = detail.value.id;
+  const result = await api("search_findings", {
+    keyword: compareQuery.value,
+    cursor: more ? compareCursor.value : undefined,
+  });
+  if (id !== detail.value?.id) return;
+  candidates.value = [
+    ...(more ? candidates.value : []),
+    ...result.items.filter((x) => x.id !== id),
+  ];
+  compareCursor.value = result.next_cursor;
+}
+async function compareWith(id: string) {
+  const f = await api("get_finding", { finding_id: id });
+  if (detail.value && f.id !== detail.value.id) {
+    compare.value = f;
+    comparing.value = false;
+  }
+}
 async function chooseCompare() {
-  const id = prompt("目标记录 ID", detail.value.relations[0]?.target_id);
-  if (id) compare.value = await api("get_finding", { finding_id: id });
+  comparing.value = true;
+  compareQuery.value = "";
+  await searchCompare();
+}
+async function restoreRevision(revision: number) {
+  if (confirm("将以所选版本的正文和附件创建新修订，确认恢复？"))
+    await act("restore_revision", detail.value, { revision });
 }
 const confirm = window.confirm.bind(window),
   localStorage = window.localStorage,
@@ -821,7 +974,11 @@ const confirm = window.confirm.bind(window),
                 v-for="(label, k) in queues"
                 :key="k"
                 :label="label"
-                :value="k" /><el-option label="已逾期" value="overdue"
+                :value="k" /><el-option
+                label="通报逾期"
+                value="overdue" /><el-option
+                label="资料不完整"
+                value="incomplete"
             /></el-select>
             <el-button @click="advanced = !advanced"
               ><SlidersHorizontal :size="15" />　筛选
@@ -836,20 +993,20 @@ const confirm = window.confirm.bind(window),
               "
               >{{ sort === "asc" ? "最早" : "最新" }}</el-button
             >
-            <el-button
-              @click="
-                localStorage[viewKey] = location.search;
-                ElMessage.success('已保存当前视图');
-              "
-              >保存视图</el-button
-            ><el-button
-              @click="
-                location.search = localStorage[viewKey] || location.search
-              "
-              >恢复视图</el-button
-            >
+            <el-button @click="showViews">我的视图</el-button>
           </div>
           <div class="bar filters" v-if="advanced">
+            <el-select
+              v-model="filter.period"
+              placeholder="登记时间"
+              clearable
+              @change="filter.start = filter.end = undefined"
+              ><el-option label="今天登记" value="today" /><el-option
+                label="本周登记"
+                value="week" /><el-option
+                label="本月登记"
+                value="month" /></el-select
+            ><small v-if="filter.period">按 {{ project.timezone }} 统计</small>
             <el-select
               v-for="(label, k) in { created_by: '提交人', assignee: '认领人' }"
               clearable
@@ -884,11 +1041,13 @@ const confirm = window.confirm.bind(window),
               placeholder="开始（含）"
               value-format="YYYY-MM-DDTHH:mm:ssZ"
               v-model="filter.start"
+              :disabled="!!filter.period"
             /><el-date-picker
               type="datetime"
               placeholder="结束（不含）"
               value-format="YYYY-MM-DDTHH:mm:ssZ"
               v-model="filter.end"
+              :disabled="!!filter.period"
             />
             <el-checkbox v-model="filter.mine">我的库存</el-checkbox
             ><el-checkbox v-model="filter.unclaimed">无人认领</el-checkbox
@@ -904,7 +1063,8 @@ const confirm = window.confirm.bind(window),
             <template v-if="canWrite">
               <el-button @click="bulk('claim_finding')">认领</el-button
               ><el-button @click="bulk('archive_finding')">归档</el-button
-              ><el-button @click="bulk('restore_finding')">恢复</el-button
+              ><el-button v-if="lead" @click="bulk('restore_finding')"
+                >恢复</el-button
               ><el-button @click="download('export_findings', selection)"
                 >下载原始资料</el-button
               >
@@ -985,11 +1145,14 @@ const confirm = window.confirm.bind(window),
                 row.assignee || "未认领"
               }}</template></el-table-column
             >
-            <el-table-column
-              label="附件"
-              prop="attachment_count"
-              width="68"
-            /><el-table-column label="登记日期" width="125"
+            <el-table-column label="附件" width="108"
+              ><template #default="{ row }"
+                >{{ row.attachment_count }}
+                <el-tag v-if="row.missing_count" type="warning" size="small"
+                  >缺 {{ row.missing_count }}</el-tag
+                ></template
+              ></el-table-column
+            ><el-table-column label="登记日期" width="125"
               ><template #default="{ row }">{{
                 row.created_at.slice(0, 10)
               }}</template></el-table-column
@@ -1025,6 +1188,7 @@ const confirm = window.confirm.bind(window),
             r.cancelled ? "已取消" : r.states.map((k) => states[k]).join(" / ")
           }}<el-button @click="showReport(r.id)">查看</el-button
           ><el-button
+            v-if="!reader"
             @click="
               download('export_report', {
                 report_id: r.id,
@@ -1047,6 +1211,43 @@ const confirm = window.confirm.bind(window),
         :settings="settings"
       />
     </main>
+    <el-dialog v-model="viewDialog" title="我的视图" width="min(560px,92vw)">
+      <p>
+        保存当前筛选条件，仅你在这个项目中可见。打开视图时会重新查询最新记录。
+      </p>
+      <form class="bar" @submit.prevent="saveView">
+        <el-input
+          v-model="viewName"
+          placeholder="视图名称"
+          maxlength="64"
+        /><el-button
+          :disabled="!viewName.trim()"
+          native-type="submit"
+          type="primary"
+          >{{ viewId ? "确认覆盖" : "保存视图" }}</el-button
+        ><el-button v-if="viewId" @click="viewId = viewName = ''"
+          >取消</el-button
+        >
+      </form>
+      <div class="person" v-for="v in viewList" :key="v.id">
+        <b>{{ v.name }}</b
+        ><el-button link type="primary" @click="useView(v)">打开</el-button
+        ><el-button
+          link
+          @click="
+            viewId = v.id;
+            viewName = v.name;
+          "
+          >用当前条件覆盖</el-button
+        ><el-button link type="danger" @click="removeView(v)">删除</el-button>
+      </div>
+      <el-button
+        link
+        v-if="localStorage[viewKey]?.startsWith('?')"
+        @click="location.search = localStorage[viewKey]"
+        >恢复本机旧视图</el-button
+      >
+    </el-dialog>
     <el-dialog v-model="newProject" title="新建项目" width="min(420px,92vw)"
       ><form class="stack" @submit.prevent="createProject">
         <el-input placeholder="项目名称" v-model="projectName" /><el-button
@@ -1122,6 +1323,10 @@ const confirm = window.confirm.bind(window),
             @click="edit(detail)"
             >编辑</el-button
           ><el-button
+            v-if="
+              (!detail.assignee && !detail.archived && !detail.merged_into) ||
+              detail.assignee === me.user
+            "
             @click="
               act(detail.assignee ? 'release_finding' : 'claim_finding', detail)
             "
@@ -1173,25 +1378,71 @@ const confirm = window.confirm.bind(window),
             >登记已通报</el-button
           >
         </details>
-        <div class="pair">
-          <pre>{{ detail.content }}</pre>
-          <pre v-if="compare">{{ compare.title }}\n{{ compare.content }}</pre>
-        </div>
         <div class="bar">
-          <el-button v-if="canWrite" @click="chooseCompare"
-            >对比其他记录</el-button
-          ><template v-if="compare"
-            ><el-button
-              v-for="(v, k) in {
-                recurrence: '复发',
-                possible: '疑似重复',
-                related: '相关',
-                independent: '保持独立',
-                merge_findings: '合并至右侧',
-              }"
-              @click="link(k)"
-              >{{ v }}</el-button
-            ></template
+          <el-button @click="chooseCompare">对比其他记录</el-button
+          ><el-button v-if="compare" @click="compare = null"
+            >关闭对比</el-button
+          >
+          <el-button
+            v-for="x in detail.relations.filter(
+              (x) => x.relation === 'possible',
+            )"
+            @click="compareWith(x.target_id)"
+            >查看疑似重复 · {{ x.reason }}</el-button
+          >
+        </div>
+        <div v-if="comparing" class="extras">
+          <div class="bar">
+            <el-input
+              v-model="compareQuery"
+              clearable
+              placeholder="输入编号或标题"
+              @keyup.enter="searchCompare()"
+            /><el-button @click="searchCompare()">查找</el-button
+            ><el-button @click="comparing = false">取消</el-button>
+          </div>
+          <div class="compare-list">
+            <p v-if="!candidates.length">没有其他匹配的漏洞</p>
+            <button
+              type="button"
+              v-for="x in candidates"
+              @click="compareWith(x.id)"
+            >
+              {{ x.number }} · {{ x.title }}
+            </button>
+            <el-button v-if="compareCursor" @click="searchCompare(true)"
+              >加载更多</el-button
+            >
+          </div>
+        </div>
+        <div class="pair">
+          <div v-for="f in [detail, compare].filter(Boolean)" :key="f.id">
+            <b v-if="compare">{{ f.number }} · {{ f.title }}</b
+            ><small v-if="compare"
+              >v{{ f.version }} · {{ f.discoveries.length }} 条来源 ·
+              {{ f.attachments.length }} 个附件</small
+            >
+            <pre>{{ f.content || "仅附件" }}</pre>
+          </div>
+        </div>
+        <div
+          v-if="
+            compare && canWrite && !detail.merged_into && !compare.merged_into
+          "
+          class="bar"
+        >
+          <el-button
+            v-for="(v, k) in {
+              recurrence: '复发',
+              possible: '疑似重复',
+              related: '相关',
+              independent: '保持独立',
+            }"
+            @click="link(k)"
+            >{{ v }}</el-button
+          >
+          <el-button v-if="lead" @click="link('merge_findings')"
+            >合并至 {{ compare.number }}</el-button
           >
         </div>
         <p v-if="detail.missing.length">缺失 {{ detail.missing.join("、") }}</p>
@@ -1212,37 +1463,26 @@ const confirm = window.confirm.bind(window),
             >{{ b.path }} · {{ b.size }} B</el-button
           >
         </div>
-        <el-collapse
-          ><el-collapse-item title="修订历史"
-            ><div v-for="x in detail.revisions">
-              v{{ x.version }} · {{ x.user }}　<el-button
-                @click="
-                  act('restore_revision', detail, { revision: x.version })
-                "
-                >恢复</el-button
-              >
-              <pre>{{ x.content }}</pre>
-            </div></el-collapse-item
-          >
-          <el-collapse-item
-            v-for="(v, k) in {
-              discoveries: '原始贡献',
-              merged_sources: '合并来源',
-              relations: '关联',
-              reports: '报告',
-              retests: '复测',
-              metadata: '元数据',
-              activity: '操作记录',
-            }"
-            :title="v"
-          >
-            <pre>{{ k === "activity" ? activity : detail[k] }}</pre>
-          </el-collapse-item></el-collapse
-        >
-      </template></el-drawer
-    >
+        <History
+          :key="detail.id"
+          :finding="detail"
+          :activity="activity"
+          :lead="lead"
+          :write="canWrite"
+          :states="states"
+          :timezone="project.timezone"
+          @open="open"
+          @compare="compareWith"
+          @restore="restoreRevision"
+          @report="showReport"
+          @source="(d) => act('add_discovery', detail, d)"
+        /> </template
+    ></el-drawer>
     <el-dialog
       :model-value="!!draft"
+      :close-on-click-modal="!saving"
+      :show-close="!saving"
+      :close-on-press-escape="!saving"
       :title="draft?.id ? '编辑漏洞' : '登记漏洞'"
       @close="draft = null"
       ><template v-if="draft">
@@ -1276,14 +1516,36 @@ const confirm = window.confirm.bind(window),
             <el-checkbox v-model="draft.retest_pending">待复测</el-checkbox>
           </div>
         </details>
-        <input
-          type="file"
-          multiple
-          @change="
-            (e) =>
-              (files = Array.from((e.target as HTMLInputElement).files || []))
-          "
-        /><el-button type="primary" @click="save">保存记录</el-button></template
+        <div class="bar">
+          <label class="picker"
+            >添加文件<input
+              type="file"
+              multiple
+              @change="pickFiles"
+              :disabled="saving"
+          /></label>
+          <label class="picker"
+            >选择插图目录<input
+              type="file"
+              webkitdirectory
+              multiple
+              @change="pickFiles"
+              :disabled="saving" /></label
+          ><small>仅保存下列附件，可调整相对路径</small>
+        </div>
+        <div v-for="(item, index) in files" class="bar">
+          <el-input
+            v-model="item.path"
+            aria-label="附件相对路径"
+            :disabled="saving || !!item.uploaded"
+          /><small>{{ item.file.size }} B</small
+          ><el-button :disabled="saving" @click="files.splice(index, 1)"
+            >移除</el-button
+          >
+        </div>
+        <el-button type="primary" :loading="saving" @click="save"
+          >保存记录</el-button
+        ></template
       ></el-dialog
     >
     <el-dialog
@@ -1331,7 +1593,10 @@ const confirm = window.confirm.bind(window),
             :disabled="!report.items.length"
             @click="shareSelection(report)"
             >复制给 Agent</el-button
-          ><small>个人 Agent 生成报告后可登记已写。实际交给客户后再登记已交付。</small>
+          ><small
+            >个人 Agent
+            生成报告后可登记已写。实际交给客户后再登记已交付。</small
+          >
         </div>
         <div
           class="bar"

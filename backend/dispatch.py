@@ -25,6 +25,7 @@ from .service import (
     version,
 )
 from .workflow import report, transfer
+from .views import manage
 
 
 def execute(n, args, key, client):
@@ -76,12 +77,20 @@ def _execute(n, args, key, client):
             pid = a.get("project_id", "")
             if n == "create_project" and not a["name"].strip():
                 raise Error("invalid", 400)
+            private_view = n in ("list_views", "save_view", "delete_view")
             if pid:
                 row = project(s, pid, user, write or n == "get_export")
                 p = fetch(
                     s,
                     row,
                     keyword=a.get("keyword", ""),
+                    only_members=private_view
+                    or n.endswith("_project")
+                    or n == "get_activity",
+                    files_only=n
+                    in ("prepare_upload", "complete_upload", "prepare_download"),
+                    job_id=a.get("export_id") if n == "get_export" else None,
+                    skip_jobs=n != "get_export",
                     summary=n
                     in (
                         "search_findings",
@@ -91,7 +100,7 @@ def _execute(n, args, key, client):
                     ),
                 )
                 lead = p["members"][user] == "lead"
-                if write:
+                if write and not private_view:
                     require(
                         (p["members"][user] != "reader" or n == "prepare_download")
                         and (
@@ -153,7 +162,7 @@ def _execute(n, args, key, client):
             elif not pid:
                 raise Error()
             elif n.endswith("_project"):
-                if write:
+                if write and not private_view:
                     require(lead)
                     version(p, a)
                     if n == "update_project":
@@ -179,6 +188,8 @@ def _execute(n, args, key, client):
                     "timezone",
                     "convention",
                 )
+            elif private_view:
+                out = manage(s, n, user, a)
             elif n == "search_findings":
                 out = search(p, a, user)
             elif n == "get_statistics":
@@ -196,23 +207,10 @@ def _execute(n, args, key, client):
                         trend[day] += 1
                 out = dict(
                     trend=trend,
-                    unique=search(p, {}, user)["total"],
                     contributions=sum(len(f["discoveries"]) for f in fs),
                     notified=sum(bool(f.get("notified_at")) for f in fs),
-                    delivered=search(p, dict(report_status="delivered"), user)["total"],
-                    **{
-                        q: search(p, dict(queue=q), user)["total"]
-                        for q in [
-                            "unscheduled",
-                            "claimed",
-                            "review",
-                            "duplicate",
-                            "due",
-                            "retest",
-                            "overdue",
-                        ]
-                    },
                 )
+                search(p, {}, user, counts=out)
             elif n == "get_activity":
                 q = select(Event).where(Event.project == pid)
                 if a.get("finding_id"):
@@ -249,11 +247,31 @@ def _execute(n, args, key, client):
             if a.get("dry_run"):
                 s.expunge(row)
                 return out
-            if pid and n != "create_project" and (write or n == "get_export"):
+            if (
+                pid
+                and not private_view
+                and n != "create_project"
+                and (write or n == "get_export")
+            ):
                 save(s, row, p)
             if write:
                 s.add(Receipt(id=h, hash=fingerprint, result=out))
-            if n != "get_activity":
+            if write and n.startswith("batch_"):
+                for item in out["items"]:
+                    if "id" in item:
+                        s.add(
+                            Event(
+                                id=uid(),
+                                user=user,
+                                client=client,
+                                project=pid,
+                                action=n,
+                                resource=item["id"],
+                                time=now(),
+                                result="ok",
+                            )
+                        )
+            if n != "get_activity" and not private_view:
                 s.add(
                     Event(
                         id=rid,

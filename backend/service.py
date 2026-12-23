@@ -3,10 +3,13 @@ import re
 import unicodedata
 from copy import deepcopy
 from pathlib import Path
+from datetime import datetime, UTC, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
 from .catalog import catalog
+from .references import images
 from .repository import tables
 from .db import Project, Token, User, now, uid, token_hash
 
@@ -53,7 +56,7 @@ def auth(s, key):
 
 def project(s, pid, user, lock=True):
     q = select(Project).where(Project.id == pid)
-    p = s.scalar(q.with_for_update() if lock else q)
+    p = s.scalar(q.with_for_update(read=not lock))
     m = tables["memberships"]
     if not p or not s.scalar(
         select(m.c.key).where(m.c.project_id == pid, m.c.key == user)
@@ -87,19 +90,64 @@ def safe(path):
     return unicodedata.normalize("NFC", path).casefold()
 
 
+def schedules(p):
+    result = {}
+    for report in p["reports"].values():
+        if report["purpose"] != "regular":
+            continue
+        for item in report["items"]:
+            key = item["finding_id"]
+            if item["status"] == "delivered":
+                result[key] = "delivered"
+            elif not report["cancelled"]:
+                result.setdefault(key, item["status"])
+    return result
+
+
 def schedule(p, f):
-    rows = [
-        i["status"]
-        for r in p["reports"].values()
-        if r["purpose"] == "regular"
-        for i in r["items"]
-        if i["finding_id"] == f["id"]
-        and (not r["cancelled"] or i["status"] == "delivered")
-    ]
-    return "delivered" if "delivered" in rows else next(iter(rows), "unscheduled")
+    return schedules(p).get(f["id"], "unscheduled")
 
 
-def search(p, a, user):
+def search(p, a, user, counts=None):
+    by_finding = schedules(p)
+    bounds = {}
+    if a.get("period"):
+        check(not ("start" in a or "end" in a), "conflicting_range")
+        local = datetime.now(ZoneInfo(p["timezone"])).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        if a["period"] == "month":
+            start = local.replace(day=1)
+            end = (start + timedelta(days=32)).replace(day=1)
+        elif a["period"] == "week":
+            start = local - timedelta(days=local.weekday())
+            end = start + timedelta(days=7)
+        else:
+            start, end = local, local + timedelta(days=1)
+        bounds = dict(
+            start=start.astimezone(UTC).isoformat(),
+            end=end.astimezone(UTC).isoformat(),
+            timezone=p["timezone"],
+        )
+        a = {**a, **bounds}
+    current, soon = now(), now(2)
+    if counts is not None:
+        counts.update(
+            dict.fromkeys(
+                (
+                    "unique",
+                    "delivered",
+                    "unscheduled",
+                    "claimed",
+                    "review",
+                    "duplicate",
+                    "due",
+                    "retest",
+                    "overdue",
+                ),
+                0,
+            )
+        )
     rows = []
     children = {}
     for child in p["findings"].values():
@@ -111,7 +159,7 @@ def search(p, a, user):
         ds = f["discoveries"] + [
             d for child in children.get(f["id"], []) for d in child["discoveries"]
         ]
-        status = schedule(p, f)
+        status = by_finding.get(f["id"], "unscheduled")
         if a.get("mine") and (
             status != "unscheduled"
             or not any(user in [d["submitted_by"], d["discovered_by"]] for d in ds)
@@ -149,14 +197,22 @@ def search(p, a, user):
             claimed=f["assignee"] == user,
             review=status == "drafted",
             duplicate=any(x["relation"] == "possible" for x in f["relations"]),
-            due=deadline and now() <= deadline < now(2) and not f.get("notified_at"),
-            overdue=deadline and deadline < now() and not f.get("notified_at"),
+            due=deadline and current <= deadline < soon and not f.get("notified_at"),
+            overdue=deadline and deadline < current and not f.get("notified_at"),
             retest=f["retest_pending"]
             if f.get("retest_pending") is not None
             else "待复测" in f["tags"] and not f["retests"],
+            incomplete=bool(f.get("missing")),
             pending=status != "delivered",
             unscheduled=status == "unscheduled",
         )
+        if counts is not None:
+            counts["unique"] += 1
+            counts["delivered"] += int(status == "delivered")
+            for key, match in queues.items():
+                if key in counts and match:
+                    counts[key] += 1
+            continue
         if not queues.get(a.get("queue"), not a.get("queue")):
             continue
         rows.append(
@@ -177,6 +233,7 @@ def search(p, a, user):
                 ),
                 report_status=status,
                 attachment_count=len(f["attachment_ids"]),
+                missing_count=len(f.get("missing", [])),
             )
         )
     rows.sort(key=lambda x: (x["created_at"], x["id"]), reverse=a.get("sort") != "asc")
@@ -189,6 +246,7 @@ def search(p, a, user):
     check(1 <= limit <= 100)
     page = rows[start : start + limit]
     return dict(
+        **bounds,
         items=page,
         total=len(rows),
         next_cursor=page[-1]["id"] if start + limit < len(rows) else None,
@@ -257,6 +315,15 @@ def finding(p, n, a, user, lead):
                     for x in fs.values()
                     if x["merged_into"] == fid
                 ],
+                report_history=[
+                    dict(
+                        **pack(r, "id", "name", "purpose", "cancelled", "owner"),
+                        **pack(item, "revision", "status", "delivered_at"),
+                    )
+                    for r in p["reports"].values()
+                    for item in r["items"]
+                    if item["finding_id"] == fid
+                ],
                 reports=[
                     r["name"]
                     for r in p["reports"].values()
@@ -317,7 +384,17 @@ def finding(p, n, a, user, lead):
     if n == "restore_revision":
         old = get({x["version"]: x for x in f["revisions"]}, a["revision"])
         f.update(pack(old, *keys))
+        f["manual_missing"] = (
+            old["manual_missing"]
+            if "manual_missing" in old
+            else sorted(set(f["missing"]) - images(f["content"]))
+        )
     if new or n == "update_finding":
+        manual = (
+            f["manual_missing"]
+            if "manual_missing" in f
+            else set(f["missing"]) - images(f["content"])
+        )
         f.update({k: a[k] for k in keys if k in a})
         for key in ("deadline", "notified_at"):
             if a.get("clear_" + key):
@@ -349,14 +426,10 @@ def finding(p, n, a, user, lead):
             )
             paths.add(path)
             b["bound"] = fid
+        attached = {files[i]["path"] for i in f["attachment_ids"]}
+        f["manual_missing"] = sorted(set(a.get("missing", manual)) - attached)
         f["missing"] = sorted(
-            set(a.get("missing", f["missing"] if "content" not in a else []))
-            | {
-                x
-                for x in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", f["content"])
-                if "://" not in x
-                and x not in [files[i]["path"] for i in f["attachment_ids"]]
-            }
+            (set(f["manual_missing"]) | images(f["content"])) - attached
         )
     if n == "add_discovery":
         check(a["content"].strip())
@@ -373,6 +446,14 @@ def finding(p, n, a, user, lead):
     if n in ["link_findings", "merge_findings"]:
         target = get(fs, a["target_id"])
         check(target != f and a["reason"].strip())
+        if "expected_target_version" in a:
+            check(
+                target["version"] == a["expected_target_version"],
+                "version_conflict",
+                409,
+                version=target["version"],
+            )
+        check(not f["merged_into"] and not target["merged_into"], "already_merged", 409)
         if n == "merge_findings":
             check(
                 not target["merged_into"]
@@ -386,6 +467,12 @@ def finding(p, n, a, user, lead):
                     target=target["id"],
                     contributions=len(f["discoveries"]),
                     attachments=f["attachment_ids"],
+                    target_version=target["version"],
+                    reports=[
+                        r["name"]
+                        for r in p["reports"].values()
+                        if any(item["finding_id"] == fid for item in r["items"])
+                    ],
                 )
             check(a.get("confirm"))
             f["merged_into"] = target["id"]
@@ -401,7 +488,7 @@ def finding(p, n, a, user, lead):
             )
         ]
     if n == "undo_merge":
-        check(f["merged_into"])
+        check(f["merged_into"] and a["reason"].strip())
         f["relations"] = [r for r in f["relations"] if r["relation"] != "merged"]
         f["merged_into"] = None
     if n == "add_retest":
@@ -420,7 +507,15 @@ def finding(p, n, a, user, lead):
     f["revisions"].append(
         deepcopy(
             dict(
-                **pack(f, *keys, "version", "assignee", "archived", "merged_into"),
+                **pack(
+                    f,
+                    *keys,
+                    "manual_missing",
+                    "version",
+                    "assignee",
+                    "archived",
+                    "merged_into",
+                ),
                 user=user,
                 time=now(),
                 action=n,

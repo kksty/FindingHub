@@ -11,7 +11,7 @@
 |update_project|/api/v1/projects/update_project|修改项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|search_findings|/api/v1/findings/search_findings|摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。只读。仅限授权范围|
+|search_findings|/api/v1/findings/search_findings|摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
 |get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
 |list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
 |list_attachments|/api/v1/findings/list_attachments|附件清单。只读。仅限授权范围|
@@ -35,7 +35,7 @@
 |prepare_upload|/api/v1/uploads/prepare_upload|取得相对 PUT 地址，仅向同源传输，不发送长期凭证。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |complete_upload|/api/v1/uploads/complete_upload|核对摘要并取得附件编号。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |prepare_download|/api/v1/uploads/prepare_download|申请短期同源下载地址，下载仍需认证。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|export_findings|/api/v1/exports/export_findings|打包选中原件，不改变交付状态。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|export_findings|/api/v1/exports/export_findings|仅打包所选漏洞原件。传入 expected_versions（漏洞 ID 到版本的映射）可阻止取回已变化的资料。需要写报告时由个人 Agent 在本地处理。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |get_export|/api/v1/exports/get_export|轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证。只读。仅限授权范围|
 |create_report|/api/v1/reports/create_report|按当前版本原子组批，regular 为常规。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |list_reports|/api/v1/reports/list_reports|列出报告批次。只读。仅限授权范围|
@@ -43,11 +43,14 @@
 |add_report_items|/api/v1/reports/add_report_items|纳入记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |remove_report_items|/api/v1/reports/remove_report_items|移出未交付记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |update_report_items|/api/v1/reports/update_report_items|仅标记已写进报告的条目，其余保持原状态。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|update_report_status|/api/v1/reports/update_report_status|依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered，交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|export_report|/api/v1/reports/export_report|按批次快照打包，不改变交付。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_status|/api/v1/reports/update_report_status|仅登记已发生的进度，依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|export_report|/api/v1/reports/export_report|下载批次中固定版本的原文和附件，不生成报告，不改变交付状态。建议传入批次 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
 |get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|
 |batch_manage_findings|/api/v1/findings/batch_manage_findings|原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|list_views|/api/v1/findings/list_views|列出本人在当前项目保存的筛选条件。只读。仅限授权范围|
+|save_view|/api/v1/findings/save_view|保存私人筛选。filters 使用 search_findings 参数，不含项目和分页。覆盖时同时传视图 ID 和版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|delete_view|/api/v1/findings/delete_view|删除本人保存的筛选，不删除漏洞。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 
 POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、issue、tokens、revoke、logout、member。新建用户可传 user 和 password。
 
@@ -55,4 +58,8 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 
 ## Web 选择清单
 
-复制的 JSON 包含 tool、arguments 和 items。仅允许调用已连接实例的 export_findings 或 export_report。先确认用户意图及项目范围，取回时给 arguments 补上唯一的 idempotency_key。漏洞清单的 expected_versions 必须覆盖全部 finding_ids，批次清单使用 expected_version。版本冲突时重新读取并核对范围，不要移除版本约束重试。下载需要项目权限和有效凭证。
+只读成员的清单包含 calls 和 items，按 calls 调用 get_finding 或 get_report 查看资料。具备导出权限时，复制的 JSON 包含 tool、arguments 和 items。仅允许调用已连接实例的 export_findings 或 export_report。先确认用户意图及项目范围，取回时给 arguments 补上唯一的 idempotency_key。漏洞清单的 expected_versions 必须覆盖全部 finding_ids，批次清单使用 expected_version。版本冲突时重新读取并核对范围，不要移除版本约束重试。下载需要项目权限和有效凭证。
+
+## 并发与个人视图
+
+合并和关联时传入 expected_target_version 锁定对照记录版本，冲突后重新预览两条记录。save_view 新建时传 name 和 filters，覆盖时同时传 view_id 和 expected_version。filters 使用 search_findings 的条件，排除 project_id、limit 和 cursor。period 与 start、end 互斥，本周从项目当地周一开始。每个账号只能访问本项目内自己的视图。

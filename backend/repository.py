@@ -126,10 +126,25 @@ def sync(db, p, old):
     return header
 
 
-def load(db, header, summary=False, files_only=False, keyword=""):
+def load(
+    db,
+    header,
+    summary=False,
+    files_only=False,
+    keyword="",
+    only_members=False,
+    job_id=None,
+    skip_jobs=False,
+):
     p = {**header, "members": {}, **{k: {} for k in collections.values()}}
     original = {}
     for name, t in tables.items():
+        if only_members and name != "memberships":
+            continue
+        if skip_jobs and name == "export_jobs":
+            continue
+        if job_id is not None and name not in ["memberships", "export_jobs"]:
+            continue
         if files_only and name not in ["memberships", "attachments"]:
             continue
         if summary and name in ["revisions", "attachments", "export_jobs"]:
@@ -137,7 +152,7 @@ def load(db, header, summary=False, files_only=False, keyword=""):
         payload = t.c.payload
         if summary and db.dialect.name == "postgresql":
             fields = {
-                "findings": "id title number version assignee created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending",
+                "findings": "id title number version assignee created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending missing",
                 "reports": "purpose cancelled",
                 "report_items": "finding_id status",
                 "discoveries": "source_ref submitted_by discovered_by",
@@ -156,6 +171,8 @@ def load(db, header, summary=False, files_only=False, keyword=""):
             .where(t.c.project_id == header["id"])
             .order_by(t.c.position)
         )
+        if name == "export_jobs" and job_id is not None:
+            q = q.where(t.c.key == job_id)
         for r in db.execute(q):
             value = r.payload
             original[name, r.parent, r.key] = (r.position, value)

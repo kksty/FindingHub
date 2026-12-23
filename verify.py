@@ -92,6 +92,24 @@ try:
             db_engine.dispose()
             return result
 
+        from backend.repository import accounts
+        from backend.views import saved
+
+        def personal_data(name):
+            db_engine = create_engine(engine.url.set(database=name))
+            with db_engine.begin() as conn:
+                rows = [
+                    conn.execute(
+                        select(table).order_by(*table.primary_key.columns)
+                    ).all()
+                    for table in (accounts, saved)
+                ]
+            db_engine.dispose()
+            return rows
+
+        before = personal_data("postgres")
+        if not all(before) or before != personal_data("restored"):
+            raise RuntimeError("Account or saved view recovery failed")
         original = projects("postgres")
         # Simulate an installation still on revision 001 using the complete fixture set.
         run(python, "-m", "alembic", "downgrade", "001")
