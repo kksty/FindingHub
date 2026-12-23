@@ -1,0 +1,141 @@
+from typing import Literal
+
+from pydantic import AwareDatetime, ConfigDict, Field, create_model
+
+catalog = {}
+descriptions = {}
+
+
+def register(name, desc, args="", kind="read"):
+    fields = {}
+    for k in args.split():
+        optional = k.endswith("?")
+        k = k.rstrip("?")
+        typ = types.get(k, str)
+        fields[k] = (typ, None if optional else ...)
+    if name not in ["get_context", "list_projects", "create_project"]:
+        fields["project_id"] = (str, ...)
+    if kind != "read":
+        fields["idempotency_key"] = (str, Field(min_length=1, max_length=150))
+    catalog[name] = create_model(
+        name, __config__=ConfigDict(extra="forbid", str_max_length=1000000), **fields
+    )
+    descriptions[name] = (
+        desc
+        + ("。只读" if kind == "read" else "。写入，重试沿用幂等键，冲突后重读")
+        + "。仅限授权范围"
+    )
+
+
+types = {
+    **dict.fromkeys(["expected_version", "revision", "size", "limit", "round"], int),
+    **dict.fromkeys(
+        ["mine", "unclaimed", "include_archived", "dry_run", "partial", "confirm"], bool
+    ),
+    **dict.fromkeys(
+        ["tags", "attachment_ids", "missing", "finding_ids", "order", "evidence"],
+        list[str],
+    ),
+    **dict.fromkeys(["deadline", "notified_at", "start", "end"], AwareDatetime),
+    "metadata": dict,
+    "items": list[dict],
+    "purpose": Literal["regular", "urgent", "summary", "retest"],
+    "status": Literal["planned", "drafted", "reviewed", "delivered", "cancelled"],
+    "relation": Literal["possible", "related", "recurrence", "independent"],
+}
+
+
+def write(n, d, a=""):
+    register(n, d, a, "write")
+
+
+register("get_context", "先查本人 ID、时区、限制与令牌范围")
+register("list_projects", "返回项目 ID 与角色")
+register("get_project", "读取成员和项目约定")
+write("create_project", "新建项目并成为负责人", "name")
+for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢复"]):
+    write(
+        op + "_project",
+        label + "项目",
+        "expected_version name? timezone? convention?"
+        if op == "update"
+        else "expected_version",
+    )
+register(
+    "search_findings",
+    "摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开",
+    "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref?",
+)
+for n, d in [
+    ("get_finding", "详情与历史"),
+    ("list_discoveries", "原始贡献"),
+    ("list_attachments", "附件清单"),
+    ("list_revisions", "修订快照"),
+    ("list_retests", "复测记录"),
+]:
+    register(n, d, "finding_id")
+edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notified_at?"
+change = "finding_id expected_version "
+write(
+    "create_finding",
+    "只保存选中片段，例如 content=示例，可只传已完成附件",
+    edit + " source_ref? discovered_by?",
+)
+write("update_finding", "局部编辑并创建修订", change + edit)
+for op in ["create", "update"]:
+    write(
+        "batch_" + op + "_findings",
+        "items 按单条参数填写，可带 client_ref，默认原子提交",
+        "items partial? dry_run?",
+    )
+for op, label in zip(
+    ["claim", "release", "archive", "restore", "assign"],
+    ["认领", "释放", "归档", "恢复", "负责人改派"],
+):
+    write(
+        op + "_finding", label, change + ("assignee reason" if op == "assign" else "")
+    )
+write("add_discovery", "追加原始贡献", change + "content source_ref? discovered_by?")
+write("link_findings", "记录关联或保留独立", change + "target_id relation reason")
+write(
+    "merge_findings",
+    "从属记录映射至 target_id，先 dry_run 再 confirm",
+    change + "target_id reason dry_run? confirm?",
+)
+write("undo_merge", "撤销映射", change + "reason")
+write("restore_revision", "根据旧版创建修订", change + "revision")
+write("add_retest", "追加复测结论", change + "conclusion notes? evidence?")
+write(
+    "prepare_upload",
+    "取得相对 PUT 地址，仅向同源传输，不发送长期凭证",
+    "path size media_type sha256",
+)
+write("complete_upload", "核对摘要并取得附件编号", "attachment_id")
+write("prepare_download", "申请短期同源下载地址，下载仍需认证", "attachment_id")
+write("export_findings", "打包选中原件，不改变交付状态", "finding_ids")
+register("get_export", "查看清单和短期同源下载地址，下载仍需认证", "export_id")
+write(
+    "create_report",
+    "按当前版本原子组批，regular 为常规",
+    "name purpose finding_ids owner? round?",
+)
+register("list_reports", "列出报告批次")
+register("get_report", "查固定版本和条目", "report_id")
+for n, a, d in [
+    ("add_report_items", "finding_ids", "纳入记录"),
+    ("remove_report_items", "finding_ids", "移出未交付记录"),
+    (
+        "update_report_items",
+        "items? order? reason? confirm?",
+        'items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本',
+    ),
+    (
+        "update_report_status",
+        "status reason? confirm?",
+        "依次 planned drafted reviewed delivered，交付需 confirm，退回需理由，可 cancelled",
+    ),
+]:
+    write(n, d, "report_id expected_version " + a)
+write("export_report", "按批次快照打包，不改变交付", "report_id")
+register("get_activity", "最近100次操作", "finding_id?")
+register("get_statistics", "项目库存、贡献与交付数量")

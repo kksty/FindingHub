@@ -1,0 +1,387 @@
+import os
+import re
+import unicodedata
+from copy import deepcopy
+from pathlib import Path
+
+from sqlalchemy import select
+
+from .catalog import catalog
+from .db import Project, Token, User, digest, now, uid
+
+root = Path(os.getenv("DATA_DIR", "data"))
+root.mkdir(exist_ok=True)
+maximum = int(os.getenv("MAX_BYTES", 25000000))
+
+
+class Error(Exception):
+    def __init__(self, code="not_found", status=404, **detail):
+        self.status = status
+        self.body = dict(
+            code=code, message=code, retryable=status in [409, 429], **detail
+        )
+
+
+def check(ok, code="invalid", status=400, **detail):
+    if not ok:
+        raise Error(code, status, **detail)
+
+
+def require(ok):
+    check(ok, "forbidden", 403)
+
+
+def get(m, k):
+    if k not in m:
+        raise Error()
+    return m[k]
+
+
+def auth(s, key):
+    t = s.scalar(
+        select(Token).where(
+            Token.hash == digest(key.encode()),
+            Token.revoked.is_(None),
+            Token.expires > now(),
+        )
+    )
+    if not t or (u := s.get(User, t.user)).disabled:
+        raise Error("unauthorized", 401)
+    return u, t
+
+
+def project(s, pid, user, lock=True):
+    q = select(Project).where(Project.id == pid)
+    p = s.scalar(q.with_for_update() if lock else q)
+    if not p or user not in p.data["members"]:
+        raise Error()
+    return p
+
+
+def pack(d, *names):
+    return {k: d.get(k) for k in names}
+
+
+def version(f, a):
+    check(
+        f["version"] == a["expected_version"],
+        "version_conflict",
+        409,
+        **pack(f, "version", "assignee"),
+    )
+
+
+def safe(path):
+    check(0 < len(path) < 240 and not re.search(r'[\\:*?"<>|\x00-\x1f]', path))
+    for part in path.split("/"):
+        check(
+            part
+            and not part.endswith((" ", "."))
+            and not re.match(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", part)
+        )
+    check(path.split("/")[0].lower() not in ["content.md", "original.json"])
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def schedule(p, f):
+    rows = [
+        i["status"]
+        for r in p["reports"].values()
+        if r["purpose"] == "regular" and not r["cancelled"]
+        for i in r["items"]
+        if i["finding_id"] == f["id"]
+    ]
+    return "delivered" if "delivered" in rows else next(iter(rows), "unscheduled")
+
+
+def search(p, a, user):
+    rows = []
+    for f in p["findings"].values():
+        if not a.get("include_archived") and (f["archived"] or f["merged_into"]):
+            continue
+        ds = f["discoveries"]
+        status = schedule(p, f)
+        if a.get("mine") and (
+            status != "unscheduled"
+            or not any(user in [d["submitted_by"], d["discovered_by"]] for d in ds)
+        ):
+            continue
+        if a.get("unclaimed") and f["assignee"]:
+            continue
+        if any(k in a and a[k] != f[k] for k in ["created_by", "assignee"]):
+            continue
+        if any(
+            k in a and not any(d[k] == a[k] for d in ds)
+            for k in ["source_ref", "discovered_by"]
+        ):
+            continue
+        if not set(a.get("tags", [])) <= set(f["tags"]):
+            continue
+        if (
+            a.get("keyword", "").casefold()
+            not in (f["title"] + " " + f["content"] + " " + f["number"]).casefold()
+        ):
+            continue
+        if not a.get("start", "") <= f["created_at"] < a.get("end", "~"):
+            continue
+        if a.get("report_status", status) != status:
+            continue
+        if "report_id" in a and not any(
+            i["finding_id"] == f["id"]
+            for i in get(p["reports"], a["report_id"])["items"]
+        ):
+            continue
+        deadline = f.get("deadline")
+        queues = dict(
+            claimed=f["assignee"] == user,
+            review=status == "drafted",
+            duplicate=any(x["relation"] == "possible" for x in f["relations"]),
+            due=deadline and deadline < now(2) and not f.get("notified_at"),
+            overdue=deadline and deadline < now() and not f.get("notified_at"),
+            retest="待复测" in f["tags"] and not f["retests"],
+            pending=status != "delivered",
+            unscheduled=status == "unscheduled",
+        )
+        if not queues.get(a.get("queue"), not a.get("queue")):
+            continue
+        rows.append(
+            dict(
+                **pack(
+                    f,
+                    "id",
+                    "title",
+                    "number",
+                    "version",
+                    "assignee",
+                    "created_at",
+                    "tags",
+                    "archived",
+                    "merged_into",
+                    "deadline",
+                    "notified_at",
+                ),
+                report_status=status,
+                attachment_count=len(f["attachment_ids"]),
+            )
+        )
+    rows.sort(key=lambda x: (x["created_at"], x["id"]), reverse=a.get("sort") != "asc")
+    start = 0
+    if "cursor" in a:
+        ids = [x["id"] for x in rows]
+        check(a["cursor"] in ids, "invalid_cursor")
+        start = ids.index(a["cursor"]) + 1
+    limit = a.get("limit", 20)
+    check(1 <= limit <= 100)
+    page = rows[start : start + limit]
+    return dict(
+        items=page,
+        total=len(rows),
+        next_cursor=page[-1]["id"] if start + limit < len(rows) else None,
+    )
+
+
+def finding(p, n, a, user, lead):
+    fs = p["findings"]
+    files = p["files"]
+    if n.startswith("batch_"):
+        check(0 < len(a["items"]) <= 100)
+        op = n[6:-1]
+        results = []
+        for row in a["items"]:
+            ref = row.get("client_ref")
+            sub = {
+                k: v
+                for k, v in row.items()
+                if k not in ("project_id", "client_ref", "idempotency_key")
+            }
+            before = deepcopy(p) if a.get("partial") else None
+            try:
+                model = catalog[op](**sub, project_id=p["id"], idempotency_key="batch")
+                out = finding(
+                    p, op, model.model_dump(mode="json", exclude_none=True), user, lead
+                )
+            except (ValueError, Error) as e:
+                if not before:
+                    raise
+                p.update(before)
+                out = dict(error=e.body if isinstance(e, Error) else "invalid")
+            results.append(dict(client_ref=ref, **out))
+        return dict(items=results)
+    new = n == "create_finding"
+    if new:
+        fid = uid()
+        num = f"F-{len(fs) + 1:05}"
+        f = fs[fid] = dict(
+            id=fid,
+            number=num,
+            title=num,
+            content="",
+            metadata={},
+            tags=[],
+            attachment_ids=[],
+            missing=[],
+            created_by=user,
+            created_at=now(),
+            version=0,
+            assignee=None,
+            archived=None,
+            merged_into=None,
+            discoveries=[],
+            relations=[],
+            retests=[],
+            revisions=[],
+        )
+    else:
+        fid = a["finding_id"]
+        f = get(fs, fid)
+        if n == "get_finding":
+            return dict(
+                **f,
+                reports=[
+                    r["name"]
+                    for r in p["reports"].values()
+                    if any(i["finding_id"] == fid for i in r["items"])
+                ],
+                attachments=[
+                    pack(files[i], "id", "path", "size", "sha256")
+                    for i in f["attachment_ids"]
+                ],
+            )
+        if n.startswith("list_"):
+            return dict(
+                items=[
+                    pack(files[i], "id", "path", "size", "sha256")
+                    for i in f["attachment_ids"]
+                ]
+                if n == "list_attachments"
+                else f[n[5:]]
+            )
+        version(f, a)
+        if n in [
+            "assign_finding",
+            "restore_finding",
+            "merge_findings",
+            "undo_merge",
+            "restore_revision",
+        ]:
+            require(lead)
+        if n in ["archive_finding", "update_finding"]:
+            require(lead or (f["assignee"] or f["created_by"]) == user)
+    if n == "claim_finding":
+        check(
+            not f["assignee"] and not f["archived"] and not f["merged_into"],
+            "already_claimed",
+            409,
+            **pack(f, "assignee", "version"),
+        )
+        f["assignee"] = user
+    if n == "release_finding":
+        require(f["assignee"] == user)
+        f["assignee"] = None
+    if n == "assign_finding":
+        check(a["reason"].strip() and get(p["members"], a["assignee"]) != "reader")
+        f["assignee"] = a["assignee"]
+    if n in ["restore_finding", "archive_finding"]:
+        f["archived"] = now() if n.startswith("archive") else None
+    keys = [
+        "title",
+        "content",
+        "metadata",
+        "tags",
+        "attachment_ids",
+        "missing",
+        "deadline",
+        "notified_at",
+    ]
+    if n == "restore_revision":
+        old = get({x["version"]: x for x in f["revisions"]}, a["revision"])
+        f.update(pack(old, *keys))
+    if new or n == "update_finding":
+        f.update({k: a[k] for k in keys if k in a})
+        f["title"] = f["title"].strip() or f["number"]
+        check(len(f["title"]) <= 240)
+        check(f["content"].strip() or f["attachment_ids"])
+        paths = set()
+        for i in f["attachment_ids"]:
+            b = get(files, i)
+            check(
+                b["status"] == "complete"
+                and (
+                    b.get("bound") == fid or (not b.get("bound") and b["user"] == user)
+                ),
+                "attachment_incomplete",
+                409,
+            )
+            path = safe(b["path"])
+            check(path not in paths, "path_collision")
+            paths.add(path)
+            b["bound"] = fid
+        f["missing"] = sorted(
+            set(a.get("missing", f["missing"] if "content" not in a else []))
+            | {
+                x
+                for x in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", f["content"])
+                if "://" not in x
+                and x not in [files[i]["path"] for i in f["attachment_ids"]]
+            }
+        )
+    if new or n == "add_discovery":
+        f["discoveries"].append(
+            dict(
+                id=uid(),
+                submitted_by=user,
+                time=now(),
+                **pack(a, "source_ref", "discovered_by", "content", "attachment_ids"),
+            )
+        )
+    if n in ["link_findings", "merge_findings"]:
+        target = get(fs, a["target_id"])
+        check(target != f and a["reason"].strip())
+        if n == "merge_findings":
+            check(
+                not target["merged_into"]
+                and not f["merged_into"]
+                and not any(x["merged_into"] == fid for x in fs.values())
+                and schedule(p, f) in ["unscheduled", "delivered"]
+            )
+            if a.get("dry_run"):
+                return dict(
+                    source=fid,
+                    target=target["id"],
+                    contributions=len(f["discoveries"]),
+                    attachments=f["attachment_ids"],
+                )
+            check(a.get("confirm"))
+            f["merged_into"] = target["id"]
+        f["relations"] = [
+            r for r in f["relations"] if r["target_id"] != target["id"]
+        ] + [
+            dict(
+                target_id=target["id"],
+                reason=a["reason"],
+                relation=a.get("relation", "merged"),
+            )
+        ]
+    if n == "undo_merge":
+        check(f["merged_into"])
+        f["relations"] = [r for r in f["relations"] if r["relation"] != "merged"]
+        f["merged_into"] = None
+    if n == "add_retest":
+        check(set(a.get("evidence", [])) <= set(f["attachment_ids"]))
+        f["retests"].append(
+            dict(user=user, time=now(), **pack(a, "conclusion", "notes", "evidence"))
+        )
+    f["version"] += 1
+    f["revisions"].append(
+        deepcopy(
+            dict(
+                **pack(f, *keys, "version", "assignee", "archived", "merged_into"),
+                user=user,
+                time=now(),
+                action=n,
+                reason=a.get("reason"),
+                source_version=a.get("revision"),
+            )
+        )
+    )
+    return pack(f, "id", "number", "version", "missing", "assignee")
