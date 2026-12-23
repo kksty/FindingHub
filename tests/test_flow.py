@@ -97,6 +97,9 @@ async def remote(k, n, **a):
         )
         result = await session.call_tool(n, a)
         assert not result.isError, result
+        import json
+
+        assert json.loads(result.content[0].text) == result.structuredContent
         return result.structuredContent
 
 
@@ -399,7 +402,7 @@ def test_ticket_and_batch(hub):
     assert api("search_findings", keyword="batch-only")["total"] == 1
 
 
-def test_admin_login(hub):
+def test_admin_login(hub, tmp_path):
     c = hub[0]
     assert (
         c.post(
@@ -407,13 +410,83 @@ def test_admin_login(hub):
         ).status_code
         == 401
     )
-    response = c.post(
-        "/api/v1/login", json={"username": "admin", "password": test_password}
-    )
-    h = {**headers(response.json()["token"]), "X-Client": "web"}
-    assert c.post("/api/v1/findings/get_context", headers=h, json={}).json()["admin"]
-    assert c.post("/api/v1/control/logout", headers=h, json={}).is_success
-    assert c.post("/api/v1/findings/get_context", headers=h, json={}).status_code == 401
+    from mcp import StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    async def bootstrap():
+        target = "trial-" + uid()[:8]
+        path = tmp_path / "trial-token"
+        opts = StdioServerParameters(
+            command=sys.executable,
+            args=["control_mcp.py"],
+            env={
+                "FINDINGHUB_URL": url,
+                "FINDINGHUB_USERNAME": "admin",
+                "FINDINGHUB_PASSWORD": test_password,
+                "FINDINGHUB_TARGET_USER": target,
+                "FINDINGHUB_NEW_PASSWORD": uid(),
+                "FINDINGHUB_TOKEN_FILE": str(path),
+            },
+        )
+        async with stdio_client(opts) as (r, w), ClientSession(r, w) as session:
+            await session.initialize()
+
+            async def change(name, **kwargs):
+                reply = await session.call_tool(
+                    name, dict(**kwargs, idempotency_key=uid(), confirm=True)
+                )
+                assert not reply.isError, name
+                return reply.structuredContent
+
+            assert (await session.call_tool("identity", {})).structuredContent["admin"]
+            await change("set_account", action="create_user", user=target)
+            issued = await change("issue_token", scope="write", days=1)
+            key = path.read_text()
+
+            async def write(name, /, **a):
+                return await remote(key, name, idempotency_key=uid(), **a)
+
+            proj = await write("create_project", name="agent only")
+            pid = proj["id"]
+            await change(
+                "set_member",
+                project_id=pid,
+                expected_version=proj["version"],
+                user=target,
+                role="contributor",
+            )
+            records = await write(
+                "batch_create_findings",
+                project_id=pid,
+                items=[dict(content="fictional A"), dict(content="fictional B")],
+            )
+            ids = [item["id"] for item in records["items"]]
+            batch = await write(
+                "create_report",
+                project_id=pid,
+                name="trial",
+                purpose="regular",
+                finding_ids=ids,
+            )
+            await write(
+                "update_report_items",
+                project_id=pid,
+                report_id=batch["id"],
+                expected_version=batch["version"],
+                items=[dict(finding_id=ids[0], status="drafted")],
+            )
+            report = await remote(
+                key, "get_report", project_id=pid, report_id=batch["id"]
+            )
+            assert [item["status"] for item in report["items"]] == [
+                "drafted",
+                "planned",
+            ]
+            await change("revoke_token", token_id=issued["id"])
+            await change("logout")
+            assert (await session.call_tool("identity", {})).isError
+
+    asyncio.run(bootstrap())
 
 
 def test_dsh(hub):
@@ -743,3 +816,133 @@ def test_duplicate_review(hub):
         reason="test",
         confirm=True,
     )
+
+
+def test_report_rounds(hub):
+    c, users, keys, web, pid, api = hub
+    f = api("create_finding", content="round test")["id"]
+    r = api("create_report", finding_ids=[f], name="first", purpose="regular")["id"]
+    api(
+        "update_report_items",
+        report_id=r,
+        expected_version=1,
+        items=[dict(finding_id=f, status=st) for st in ("drafted", "reviewed")],
+        code=400,
+    )
+    for i, st in enumerate(("drafted", "reviewed", "delivered"), 1):
+        api(
+            "update_report_status",
+            report_id=r,
+            expected_version=i,
+            status=st,
+            confirm=True,
+        )
+    new = api(
+        "create_report", finding_ids=[f], name="next", purpose="regular", round=2
+    )["id"]
+    api("update_report_status", report_id=new, expected_version=1, status="drafted")
+    assert api("search_findings", keyword="round test", queue="review")["total"] == 1
+    assert api("search_findings", report_id=r, report_status="delivered")["total"] == 1
+    api(
+        "update_report_status",
+        report_id=new,
+        expected_version=2,
+        status="planned",
+        reason="   ",
+        code=409,
+    )
+    api("update_report_status", report_id=new, expected_version=2, status="cancelled")
+    assert (
+        api("search_findings", keyword="round test", report_status="delivered")["total"]
+        == 1
+    )
+    batch = api(
+        "batch_create_findings",
+        items=[dict(content="utc", deadline="2026-12-24T01:00:00+08:00")],
+    )
+    assert (
+        api("get_finding", finding_id=batch["items"][0]["id"])["deadline"]
+        == "2026-12-23T17:00:00+00:00"
+    )
+
+
+def test_control_agent(hub, tmp_path):
+    from mcp import StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    c, users, keys, web, pid, api = hub
+    path = tmp_path / "new-token"
+
+    async def run(token, allowed):
+        opts = StdioServerParameters(
+            command=sys.executable,
+            args=["control_mcp.py"],
+            env={
+                "FINDINGHUB_WEB_TOKEN": token,
+                "FINDINGHUB_URL": url,
+                "FINDINGHUB_TOKEN_FILE": str(path),
+            },
+        )
+        async with stdio_client(opts) as (r, w), ClientSession(r, w) as session:
+            await session.initialize()
+            assert len((await session.list_tools()).tools) == 10
+
+            async def call(name, fail=False, **kw):
+                reply = await session.call_tool(name, kw)
+                assert bool(reply.isError) == fail, name
+                return reply.structuredContent
+
+            if not allowed:
+                await call("list_tokens", True)
+                return
+            assert (await call("identity"))["user"] == users[0]
+            await call("list_users", True)
+            project = await call("project_members", project_id=pid)
+            args = dict(
+                project_id=pid,
+                user=users[2],
+                role="reader",
+                expected_version=project["version"],
+                idempotency_key=uid(),
+            )
+            await call("set_member", True, **args)
+            await call("set_member", **args, confirm=True)
+            assert api("get_project", keys[2])["members"][users[2]] == "reader"
+            await call(
+                "set_member", True, **{**args, "idempotency_key": uid()}, confirm=True
+            )
+            await call(
+                "set_member",
+                **{
+                    **args,
+                    "idempotency_key": uid(),
+                    "expected_version": project["version"] + 1,
+                    "role": "remove",
+                },
+                confirm=True,
+            )
+            result = await call(
+                "issue_token", scope="read", days=1, idempotency_key=uid(), confirm=True
+            )
+            assert "token" not in result
+            key = path.read_text()
+            api("get_statistics", key)
+            await call(
+                "issue_token",
+                True,
+                scope="read",
+                days=1,
+                idempotency_key=uid(),
+                confirm=True,
+            )
+            assert key == path.read_text()
+            await call(
+                "revoke_token",
+                token_id=result["id"],
+                idempotency_key=uid(),
+                confirm=True,
+            )
+            api("get_statistics", key, 401)
+
+    asyncio.run(run(web, True))
+    asyncio.run(run(keys[0], False))

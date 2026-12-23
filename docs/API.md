@@ -53,7 +53,7 @@
 |save_view|/api/v1/findings/save_view|保存私人筛选。filters 使用 search_findings 参数，不含项目和分页。覆盖时同时传视图 ID 和版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |delete_view|/api/v1/findings/delete_view|删除本人保存的筛选，不删除漏洞。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 
-POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、issue、tokens、revoke、logout、member。新建用户可传 user 和 password。
+POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。[本地管理 MCP](CONTROL.md) 和 Web 控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、issue、tokens、revoke、logout、member。新建用户可传 user 和 password。
 
 附件按服务端返回的 /transfer/ 相对路径传输，票据有效期十分钟。get_export 状态为 queued 或 running 时继续轮询，ready 时检查 missing 并下载，failed 时保留原业务状态。
 
@@ -70,3 +70,7 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 `find_duplicates` 传入 project_id、finding_id 和可选的 limit，返回源记录 version、总数 total 以及候选 items。每项包含 id、number、title、version、reasons。优先按正文、来源、标题的匹配项数排序，再按共同标签数量和登记时间倒序排列。候选不会自动进入审核队列。
 
 `link_findings` 的 relation 可用 possible、related、recurrence、independent。同一对记录以双方最近一次判断为准。`search_findings` 设置 queue 为 duplicate 返回仍待审核的来源记录，`get_finding` 的 pending_duplicates 列出待核对的目标。current_relations 返回双方当前有效的判断，peer_id 指向另一条记录。原有 relations 字段保留该记录发出的关联。已归档或已合并的记录不能发起或接受新关联。
+
+## 按批次核对写作状态
+
+search_findings 未传 report_id 时显示当前有效常规轮次的状态。已交付后开启下一轮，优先显示进行中的轮次。指定 report_id 时按该批次自己的条目状态筛选，包括通报、汇总和复测。update_report_items 的 items 中每个 finding_id 只能出现一次，退回需要非空理由。

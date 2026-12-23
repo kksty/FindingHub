@@ -98,9 +98,10 @@ def schedules(p):
         for item in report["items"]:
             key = item["finding_id"]
             if item["status"] == "delivered":
-                result[key] = "delivered"
+                result.setdefault(key, "delivered")
             elif not report["cancelled"]:
-                result.setdefault(key, item["status"])
+                # At most one open regular round per finding. It takes precedence over history.
+                result[key] = item["status"]
     return result
 
 
@@ -201,7 +202,12 @@ def search(p, a, user, counts=None):
         if counts is not None or a.get("queue") == "duplicate"
         else {}
     )
-    by_finding = schedules(p)
+    batch = get(p["reports"], a["report_id"]) if "report_id" in a else None
+    by_finding = (
+        {i["finding_id"]: i["status"] for i in batch["items"]}
+        if batch
+        else schedules(p)
+    )
     bounds = {}
     if a.get("period"):
         check(not ("start" in a or "end" in a), "conflicting_range")
@@ -279,10 +285,7 @@ def search(p, a, user, counts=None):
             continue
         if a.get("report_status", status) != status:
             continue
-        if "report_id" in a and not any(
-            i["finding_id"] == f["id"]
-            for i in get(p["reports"], a["report_id"])["items"]
-        ):
+        if batch and f["id"] not in by_finding:
             continue
         deadline = f.get("deadline")
         queues = dict(
@@ -362,9 +365,11 @@ def finding(p, n, a, user, lead):
             before = deepcopy(dict(p)) if a.get("partial") else None
             try:
                 model = catalog[op](**sub, project_id=p["id"], idempotency_key="batch")
-                out = finding(
-                    p, op, model.model_dump(mode="json", exclude_none=True), user, lead
-                )
+                values = model.model_dump(mode="json", exclude_none=True)
+                for key in ("deadline", "notified_at"):
+                    if key in values:
+                        values[key] = getattr(model, key).astimezone(UTC).isoformat()
+                out = finding(p, op, values, user, lead)
             except (ValueError, Error) as e:
                 if not before:
                     raise

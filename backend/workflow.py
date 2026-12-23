@@ -133,6 +133,7 @@ def report(p, n, a, user, lead):
                 if byid[k]["status"] != "delivered"
             ]
         stages = ["planned", "drafted", "reviewed", "delivered"]
+        check(len(changes) == len({c["finding_id"] for c in changes}), "duplicate_item")
         for c in changes:
             check(
                 set(c) <= {"finding_id", "status", "refresh"}
@@ -148,7 +149,7 @@ def report(p, n, a, user, lead):
             st = c.get("status", old)
             delta = stages.index(st) - stages.index(old)
             check(
-                delta in (0, 1) or (delta < 0 and a.get("reason")),
+                delta in (0, 1) or (delta < 0 and a.get("reason", "").strip()),
                 "invalid_transition",
                 409,
             )

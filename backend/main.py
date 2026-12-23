@@ -72,7 +72,7 @@ async def call(name, arguments):
         )
         return CallToolResult(
             content=[
-                TextContent(type="text", text=name + " OK " + result["request_id"])
+                TextContent(type="text", text=json.dumps(result, ensure_ascii=False))
             ],
             structuredContent=result,
         )

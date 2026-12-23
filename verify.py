@@ -18,8 +18,29 @@ npm = shutil.which("npm")
 run(npm, "ci", "--ignore-scripts", cwd="tests/clients")
 run(npm, "ci", cwd="frontend")
 run(npm, "run", "build", cwd="frontend")
-run(python, "-m", "ruff", "check", "--select", "F,E9", "backend", "migrations", "tests")
-run(python, "-m", "ruff", "format", "--check", "backend", "migrations", "tests")
+run(
+    python,
+    "-m",
+    "ruff",
+    "check",
+    "--select",
+    "F,E9",
+    "backend",
+    "migrations",
+    "tests",
+    "control_mcp.py",
+)
+run(
+    python,
+    "-m",
+    "ruff",
+    "format",
+    "--check",
+    "backend",
+    "migrations",
+    "tests",
+    "control_mcp.py",
+)
 password = secrets.token_hex(24)
 container = output(
     "docker",
