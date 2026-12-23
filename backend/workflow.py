@@ -71,6 +71,7 @@ def report(p, n, a, user, lead):
     items = r["items"]
     ids = a.get("finding_ids", [])
     if n in ["create_report", "add_report_items"]:
+        check(len(items) + len(ids) <= 100)
         for fid in ids:
             f = get(fs, fid)
             check(
@@ -81,9 +82,11 @@ def report(p, n, a, user, lead):
             if r["purpose"] == "regular":
                 check(lead or f["assignee"] in [None, user])
                 for other in reports.values():
-                    if other["purpose"] == "regular" and not other["cancelled"]:
+                    if other["purpose"] == "regular":
                         for i in other["items"]:
-                            if i["finding_id"] == fid:
+                            if i["finding_id"] == fid and (
+                                not other["cancelled"] or i["status"] == "delivered"
+                            ):
                                 check(
                                     i["status"] == "delivered"
                                     and r["round"] > other["round"],
@@ -103,7 +106,7 @@ def report(p, n, a, user, lead):
             r["items"] = [byid[k] for k in a["order"]]
         changes = a.get("items", [])
         if a.get("status") == "cancelled":
-            check(all(i["status"] != "delivered" for i in items))
+            check(any(i["status"] != "delivered" for i in items) or not items)
             r["cancelled"] = True
         elif "status" in a:
             changes = [
@@ -216,6 +219,7 @@ def transfer(p, n, a, user):
     files = p["files"]
     if n == "prepare_upload":
         safe(a["path"])
+        check(len(files) < 10000, "quota", 413)
         check(0 <= a["size"] <= maximum and len(a["sha256"]) == 64, "quota", 413)
         check(
             sum(b["size"] for b in files.values()) + a["size"] <= maximum * 100,

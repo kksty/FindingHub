@@ -43,9 +43,22 @@ manager = StreamableHTTPSessionManager(server, json_response=True, stateless=Tru
 
 @server.list_tools()
 async def tools():
+    with Session(engine) as s:
+        read_only = auth(s, credential.get())[1].scope == "read"
     return [
-        Tool(name=k, description=descriptions[k], inputSchema=v.model_json_schema())
+        Tool(
+            name=k,
+            description=descriptions[k],
+            inputSchema=v.model_json_schema(),
+            outputSchema={
+                "type": "object",
+                "properties": {"request_id": {"type": "string"}},
+                "required": ["request_id"],
+                "additionalProperties": True,
+            },
+        )
         for k, v in catalog.items()
+        if not read_only or "idempotency_key" not in v.model_fields
     ]
 
 
@@ -255,12 +268,29 @@ def control(op: str, req: Request, body: dict):
                 )
             )
             return result
-    except (KeyError, ValueError, TypeError, IntegrityError):
+    except KeyError, ValueError, TypeError, IntegrityError:
         raise Error("invalid", 400) from None
 
 
-@app.api_route("/transfer/{pid}/{ticket}", methods=["GET", "PUT"])
+@app.get("/transfer/{pid}/{ticket}")
+@app.put("/transfer/{pid}/{ticket}")
 async def file(req: Request, pid: str, ticket: str):
+    raw = bytearray()
+    if req.method == "PUT":
+        with Session(engine) as s:
+            row = s.get(Project, pid)
+            if not row:
+                raise Error()
+            b = get(row.data["tickets"], digest(ticket.encode()))
+            require(b["kind"] == "upload" and b["expires"] >= now())
+            size = get(row.data["files"], b["id"])["size"]
+        async for chunk in req.stream():
+            raw.extend(chunk)
+            check(len(raw) <= size, "quota", 413)
+    return await asyncio.to_thread(serve_file, req, pid, ticket, raw)
+
+
+def serve_file(req, pid, ticket, raw):
     with Session(engine) as s, s.begin():
         row = s.get(Project, pid, with_for_update=True)
         if not row:
@@ -278,10 +308,6 @@ async def file(req: Request, pid: str, ticket: str):
                 and not s.get(User, b["user"]).disabled
             )
             blob = get(p["files"], b["id"])
-            raw = bytearray()
-            async for chunk in req.stream():
-                raw.extend(chunk)
-                check(len(raw) <= blob["size"], "quota", 413)
             check(
                 len(raw) == blob["size"] and digest(raw) == blob["sha256"],
                 "integrity",

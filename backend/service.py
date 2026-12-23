@@ -87,19 +87,26 @@ def schedule(p, f):
     rows = [
         i["status"]
         for r in p["reports"].values()
-        if r["purpose"] == "regular" and not r["cancelled"]
+        if r["purpose"] == "regular"
         for i in r["items"]
         if i["finding_id"] == f["id"]
+        and (not r["cancelled"] or i["status"] == "delivered")
     ]
     return "delivered" if "delivered" in rows else next(iter(rows), "unscheduled")
 
 
 def search(p, a, user):
     rows = []
+    children = {}
+    for child in p["findings"].values():
+        if child["merged_into"]:
+            children.setdefault(child["merged_into"], []).append(child)
     for f in p["findings"].values():
         if not a.get("include_archived") and (f["archived"] or f["merged_into"]):
             continue
-        ds = f["discoveries"]
+        ds = f["discoveries"] + [
+            d for child in children.get(f["id"], []) for d in child["discoveries"]
+        ]
         status = schedule(p, f)
         if a.get("mine") and (
             status != "unscheduled"
@@ -194,7 +201,7 @@ def finding(p, n, a, user, lead):
                 for k, v in row.items()
                 if k not in ("project_id", "client_ref", "idempotency_key")
             }
-            before = deepcopy(p) if a.get("partial") else None
+            before = deepcopy(dict(p)) if a.get("partial") else None
             try:
                 model = catalog[op](**sub, project_id=p["id"], idempotency_key="batch")
                 out = finding(
@@ -237,6 +244,11 @@ def finding(p, n, a, user, lead):
         if n == "get_finding":
             return dict(
                 **f,
+                merged_sources=[
+                    pack(x, "id", "number", "discoveries", "attachment_ids")
+                    for x in fs.values()
+                    if x["merged_into"] == fid
+                ],
                 reports=[
                     r["name"]
                     for r in p["reports"].values()
@@ -302,6 +314,7 @@ def finding(p, n, a, user, lead):
         check(len(f["title"]) <= 240)
         check(f["content"].strip() or f["attachment_ids"])
         paths = set()
+        check(len(f["attachment_ids"]) <= 500)
         for i in f["attachment_ids"]:
             b = get(files, i)
             check(
@@ -313,7 +326,14 @@ def finding(p, n, a, user, lead):
                 409,
             )
             path = safe(b["path"])
-            check(path not in paths, "path_collision")
+            check(
+                path not in paths
+                and not any(
+                    path.startswith(other + "/") or other.startswith(path + "/")
+                    for other in paths
+                ),
+                "path_collision",
+            )
             paths.add(path)
             b["bound"] = fid
         f["missing"] = sorted(
@@ -325,6 +345,8 @@ def finding(p, n, a, user, lead):
                 and x not in [files[i]["path"] for i in f["attachment_ids"]]
             }
         )
+    if n == "add_discovery":
+        check(a["content"].strip())
     if new or n == "add_discovery":
         f["discoveries"].append(
             dict(

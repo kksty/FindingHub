@@ -218,3 +218,86 @@ def test_merge(hub):
     )
     api("undo_merge", finding_id=x, expected_version=2, reason="fixture")
     assert api("get_statistics")["unique"] == before["unique"]
+
+
+def test_browser(hub):
+    from playwright.sync_api import sync_playwright
+    import sys
+
+    c, users, keys, web, pid, api = hub
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            channel="chrome" if sys.platform == "win32" else None
+        )
+        page = browser.new_page()
+        page.set_default_timeout(4000)
+        page.on("pageerror", lambda e: print(e))
+        page.goto(url)
+        page.get_by_placeholder("Web 访问令牌").fill(web)
+        page.get_by_role("button", name="登录", exact=True).click()
+        page.get_by_text("新增记录").click()
+        page.get_by_placeholder("标题（可选）").fill("虚构资料")
+        page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
+        page.get_by_text("保存记录").click()
+        page.get_by_text("虚构资料").first.click()
+        page.get_by_text("<script>example</script>", exact=True).first.wait_for()
+        browser.close()
+    assert (
+        asyncio.run(
+            remote(keys[0], "search_findings", project_id=pid, keyword="虚构资料")
+        )["total"]
+        == 1
+    )
+
+
+def test_boundaries(hub):
+    c, users, keys, web, pid, api = hub
+    data = dict(content="urgent ![](missing.png)", notified_at="2026-12-01T01:00:00Z")
+    row = api("create_finding", **data)
+    assert row["missing"] == ["missing.png"]
+    api("create_report", name="通报", purpose="urgent", finding_ids=[row["id"]])
+    assert (
+        api("search_findings", keyword="urgent", report_status="unscheduled")["total"]
+        == 1
+    )
+    api("batch_create_findings", items=[dict(content="should rollback"), {}], code=400)
+    assert api("search_findings", keyword="should rollback")["total"] == 0
+    token = c.post(
+        "/api/v1/control/issue", headers=headers(web), json={"scope": "read"}
+    ).json()
+    api("create_finding", token["token"], 403, content="denied")
+    c.post("/api/v1/control/revoke", headers=headers(web), json={"id": token["id"]})
+    api("search_findings", token["token"], 401)
+
+
+def test_ticket_and_batch(hub):
+    from backend.db import Project, now
+    from sqlalchemy.orm.attributes import flag_modified
+
+    c, users, keys, web, pid, api = hub
+    raw = b"attachment only"
+    up = api(
+        "prepare_upload",
+        path="only.txt",
+        size=len(raw),
+        media_type="text/plain",
+        sha256=digest(raw),
+    )
+    assert c.put(up["url"], content=raw[:2]).status_code == 409
+    assert c.put(up["url"], content=raw).is_success
+    aid = api("complete_upload", attachment_id=up["attachment_id"])["attachment_id"]
+    api("create_finding", attachment_ids=[aid])
+    ticket = api("prepare_download", attachment_id=aid)
+    with Session(engine) as s, s.begin():
+        row = s.get(Project, pid)
+        row.data["tickets"][digest(ticket["url"].split("/")[-1].encode())][
+            "expires"
+        ] = now(-1)
+        flag_modified(row, "data")
+    assert c.get(ticket["url"], headers=headers(keys[0])).status_code == 404
+    items = [{"content": "batch-only"}, {"content": "  "}]
+    api("batch_create_findings", items=items, dry_run=True, partial=True)
+    assert not api("search_findings", keyword="batch-only")["total"]
+    result = api("batch_create_findings", items=items, partial=True)
+    assert "id" in result["items"][0] and "error" in result["items"][1]
+    assert api("search_findings", keyword="batch-only")["total"] == 1

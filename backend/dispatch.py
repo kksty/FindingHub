@@ -43,6 +43,8 @@ def execute(n, args, key, client):
             if write:
                 require(t.scope != "read")
             pid = a.get("project_id", "")
+            if n == "create_project" and not a["name"].strip():
+                raise Error("invalid", 400)
             if pid:
                 row = project(s, pid, user, write or n == "get_export")
                 p = row.data
@@ -217,5 +219,5 @@ def execute(n, args, key, client):
         raise
     except IntegrityError:
         raise Error("conflict", 409, request_id=rid) from None
-    except (ValueError, TypeError, KeyError, ZoneInfoNotFoundError):
+    except ValueError, TypeError, KeyError, AttributeError, ZoneInfoNotFoundError:
         raise Error("invalid", 400, request_id=rid) from None

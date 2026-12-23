@@ -10,9 +10,19 @@ from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import DeclarativeBase, Session
 from sqlalchemy.orm import mapped_column as col
 
-engine = create_engine(
-    os.getenv("DATABASE_URL", "sqlite:///hub.db"), pool_pre_ping=True
-)
+from sqlalchemy import URL
+from pathlib import Path
+
+database = os.getenv("DATABASE_URL", "sqlite:///hub.db")
+if path := os.getenv("DB_PASSWORD_FILE"):
+    database = URL.create(
+        "postgresql+psycopg",
+        username="postgres",
+        password=Path(path).read_text().strip(),
+        host="db",
+        database="postgres",
+    )
+engine = create_engine(database, pool_pre_ping=True, hide_parameters=True)
 
 
 def uid():

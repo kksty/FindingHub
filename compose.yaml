@@ -1,0 +1,39 @@
+name: findinghub
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD_FILE: /keys/password
+    entrypoint: ["/bin/sh", "-ec", "if [ ! -s /keys/password ]; then head -c 36 /dev/urandom | base64 > /keys/password; fi; exec docker-entrypoint.sh postgres"]
+    networks: [private]
+    volumes: [pg:/var/lib/postgresql/data, keys:/keys]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  hub:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_PASSWORD_FILE: /keys/password
+      MAX_BYTES: ${MAX_BYTES:-25000000}
+      RATE_LIMIT: ${RATE_LIMIT:-600}
+    ports: ["127.0.0.1:18766:8000"]
+    volumes: [files:/app/data, keys:/keys:ro]
+    networks: [private,default]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+networks:
+  private:
+    internal: true
+volumes:
+  pg:
+  keys:
+  files:
+
