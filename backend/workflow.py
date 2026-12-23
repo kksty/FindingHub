@@ -60,7 +60,7 @@ def report(p, n, a, user, lead):
     if n == "create_report":
         check(a["name"].strip() and a.get("round", 1) > 0)
         owner = a.get("owner", user)
-        require((owner == user or lead) and get(p["members"], owner) != "reader")
+        require(owner in p["members"])
         rid = uid()
         r = reports[rid] = dict(
             id=rid,
@@ -78,7 +78,6 @@ def report(p, n, a, user, lead):
         if n == "get_report":
             return r
         version(r, a)
-        require(lead or r["owner"] == user)
         check(
             not r["cancelled"]
             and (not r["items"] or any(i["status"] != "delivered" for i in r["items"])),
@@ -98,7 +97,6 @@ def report(p, n, a, user, lead):
                 and all(i["finding_id"] != fid for i in items)
             )
             if r["purpose"] == "regular":
-                check(lead or f["assignee"] in [None, user])
                 for other in reports.values():
                     if other["purpose"] == "regular":
                         for i in other["items"]:
@@ -154,7 +152,7 @@ def report(p, n, a, user, lead):
                 409,
             )
             if st == "delivered":
-                require(lead and a.get("confirm"))
+                require(a.get("confirm"))
                 i["delivered_at"] = now()
             i["status"] = st
     r["version"] += 1

@@ -74,10 +74,10 @@ def write(n, d, a=""):
     register(n, d, a, "write")
 
 
-register("get_context", "先查本人 ID、时区、限制与令牌范围")
+register("get_context", "先查本人 ID、时区、限制与默认项目 default_project_id")
 register("list_projects", "返回项目 ID 与角色")
 register("get_project", "读取成员和项目约定")
-write("create_project", "新建项目并成为负责人", "name")
+write("create_project", "按用户要求新建项目", "name")
 for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢复"]):
     write(
         op + "_project",
@@ -189,7 +189,35 @@ write(
     "下载批次中固定版本的原文和附件，不生成报告，不改变交付状态。建议传入批次 expected_version",
     "report_id expected_version?",
 )
-register("get_activity", "最近100次操作", "finding_id?")
+register(
+    "get_activity",
+    "最近100次操作，支持用户、客户端及操作筛选",
+    "finding_id? user? client? operation?",
+)
+write("set_default_project", "设为本账号的默认项目")
+register(
+    "preview_import",
+    "预览最多500条 create_finding 参数，支持 client_ref，检查库内和批内重复与缺件",
+    "items",
+)
+write(
+    "create_import",
+    "保存待导入记录及来源，每条可用 source_row 保留原始行号，随后用 resume_import 分段提交",
+    "items source",
+)
+register("list_imports", "查看本人最近100个任务，管理员可查看项目所有任务")
+register("get_import", "查看逐行结果和来源", "import_id")
+write("resume_import", "继续最多20条待处理记录，使用新幂等键继续下一段", "import_id")
+write(
+    "retry_import",
+    "仅重试失败行，传 items 时仅处理指定的 1 至 20 条，用 row 任务行号和完整新参数修正",
+    "import_id items?",
+)
+register(
+    "check_evidence",
+    "写报告前检查正文、引用和附件实际内容，支持漏洞列表或报告快照",
+    "finding_ids? report_id?",
+)
 register("get_statistics", "项目库存、贡献与交付数量")
 
 write(
@@ -212,6 +240,12 @@ def output_schema(name):
     fields = "id version"
     if name.startswith(("list_", "batch_")) or name == "get_activity":
         fields = "items"
+    if name in ("preview_import", "check_evidence"):
+        fields = "items"
+    if name.endswith("_import") and name != "preview_import":
+        fields = "id status source progress"
+    if name == "check_evidence":
+        fields += " ready"
     if name == "find_duplicates":
         fields = "items total version"
     if name == "search_findings":
@@ -221,7 +255,7 @@ def output_schema(name):
     if name == "delete_view":
         fields = "id deleted"
     if name == "get_context":
-        fields = "user name admin scope max_bytes timezone"
+        fields = "user name admin default_project_id max_bytes timezone"
     if name == "get_statistics":
         fields = "unique contributions notified delivered unscheduled claimed review duplicate due retest overdue trend"
     if name == "get_project" or name in [
@@ -261,7 +295,7 @@ def output_schema(name):
             in "total version target_version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue progress".split()
         ):
             return "integer"
-        if k in "admin cancelled deleted".split():
+        if k in "admin cancelled deleted ready".split():
             return "boolean"
         if (
             k
@@ -285,19 +319,8 @@ def output_schema(name):
 def tool_description(name):
     model = catalog[name]
     role = "项目成员"
-    if "idempotency_key" in model.model_fields:
-        role = "贡献者或负责人"
-    if name in (
-        "assign_finding",
-        "merge_findings",
-        "undo_merge",
-        "restore_revision",
-        "restore_finding",
-        "archive_project",
-        "restore_project",
-        "update_project",
-    ):
-        role = "项目负责人"
+    if name in ("archive_project", "restore_project", "update_project"):
+        role = "管理员"
     if name in ("list_projects", "get_context", "create_project"):
         role = "登录用户"
     if name in ("prepare_download", "save_view", "delete_view"):
@@ -323,7 +346,7 @@ def tool_description(name):
     }
     if name == "create_finding":
         example["content"] = "虚构片段"
-    if name == "batch_create_findings":
+    if name in ("batch_create_findings", "preview_import", "create_import"):
         example["items"] = [{"content": "虚构片段"}]
     if name == "prepare_upload":
         example.update(path="images/a.png", media_type="image/png", sha256="0" * 64)

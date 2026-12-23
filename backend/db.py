@@ -4,10 +4,10 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import JSON, Boolean, String, create_engine, select
+from sqlalchemy import JSON, Boolean, String, create_engine, select as select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
-from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy.orm import DeclarativeBase, Session as Session
 from sqlalchemy.orm import mapped_column as col
 
 from sqlalchemy import URL
@@ -96,17 +96,7 @@ def token_hash(raw):
     return digest(raw.encode())
 
 
-def issue(s, user, scope, days, session=False):
-    raw = ("session." if session else "") + secrets.token_urlsafe(40)
-    t = Token(user=user, hash=token_hash(raw), scope=scope, expires=now(days))
-    s.add(t)
-    s.flush()
-    return dict(token=raw, id=t.id, expires=t.expires)
-
-
-if __name__ == "__main__":
-    with Session(engine) as s, s.begin():
-        if s.scalar(select(User)):
-            raise SystemExit("Already initialized")
-        s.add(User(id="admin", name="admin", admin=True))
-        print(issue(s, "admin", "web", 30)["token"])
+def new_session(s, user):
+    raw = "session." + secrets.token_urlsafe(40)
+    s.add(Token(user=user, hash=token_hash(raw), scope="session", expires=now(0.5)))
+    return raw

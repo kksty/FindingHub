@@ -107,7 +107,11 @@ function stamp(value: string) {
       </div>
       <div v-for="d in finding.discoveries" :key="d.id">
         <div class="bar">
-          <b>{{ d.source_ref || "未填写来源" }}</b>发现者
+          <small v-if="d.import_id"
+            >{{ d.source }} · 第 {{ d.row }} 行 · {{ d.client_ref }} ·
+            {{ d.import_id }}</small
+          >
+          <b>{{ d.source_ref || d.source || "未填写来源" }}</b>发现者
           {{ d.discovered_by || "未填写" }} · {{ d.submitted_by }} 提交
           <small>{{ stamp(d.time) }}</small>
         </div>

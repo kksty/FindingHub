@@ -7,9 +7,9 @@ import * as bridge from '@deepseek-ai/dsh-mcp-client'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import assert from 'node:assert/strict'
-const {HUB_URL:url,FINDINGHUB_TOKEN:token,PROJECT_ID:project_id}=process.env
-assert(token && project_id && new URL(url).hostname==='127.0.0.1')
-const headers={Authorization:'Bearer '+token}
+const {HUB_URL:url,FINDINGHUB_USERNAME:user,FINDINGHUB_PASSWORD:password,PROJECT_ID:project_id}=process.env
+assert(user && password && project_id && new URL(url).hostname==='127.0.0.1')
+const headers={Authorization:'Basic '+Buffer.from(user+':'+password).toString('base64'),'X-Client':'DSH'}
 async function session(run){
  const ctx=new Context()
  try {

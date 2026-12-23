@@ -1,4 +1,7 @@
 from .db import digest
+from .imports import manage_import, evidence
+from .repository import preferences
+from sqlalchemy import delete, insert
 from backend.db import Event, Receipt, engine, Session
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .repository import fetch, save, mine, sync, split
@@ -72,9 +75,6 @@ def _execute(n, args, key, client):
         with Session(engine) as s, s.begin():
             u, t = auth(s, key)
             user = u.id
-            require(t.scope == "web" if client == "web" else t.scope != "web")
-            if write and n != "prepare_download":
-                require(t.scope != "read")
             pid = a.get("project_id", "")
             if n == "create_project" and not a["name"].strip():
                 raise Error("invalid", 400)
@@ -84,10 +84,20 @@ def _execute(n, args, key, client):
                 p = fetch(
                     s,
                     row,
-                    keyword=n == "find_duplicates" or a.get("keyword", ""),
+                    keyword=n == "find_duplicates"
+                    or (
+                        a.get("queue") == "duplicate"
+                        or any(k in a for k in ("mine", "discovered_by", "source_ref"))
+                    ),
+                    term=a.pop("keyword", "")
+                    if n == "search_findings"
+                    and a.get("queue") != "duplicate"
+                    and not any(k in a for k in ("mine", "discovered_by", "source_ref"))
+                    else "",
                     only_members=private_view
                     or n.endswith("_project")
-                    or n == "get_activity",
+                    or n
+                    in ("get_activity", "create_import", "list_imports", "get_import"),
                     files_only=n
                     in ("prepare_upload", "complete_upload", "prepare_download"),
                     job_id=a.get("export_id") if n == "get_export" else None,
@@ -101,11 +111,12 @@ def _execute(n, args, key, client):
                         "get_project",
                     ),
                 )
-                lead = p["members"][user] == "lead"
+                lead = u.admin
+                if lead and user not in p["members"]:
+                    p["members"][user] = "admin"
                 if write and not private_view:
                     require(
-                        (p["members"][user] != "reader" or n == "prepare_download")
-                        and (
+                        (
                             not p["archived"]
                             or n
                             in [
@@ -128,7 +139,11 @@ def _execute(n, args, key, client):
                     user=user,
                     name=u.name,
                     admin=u.admin,
-                    scope=t.scope,
+                    default_project_id=s.scalar(
+                        select(preferences.c.project_id).where(
+                            preferences.c.username == user
+                        )
+                    ),
                     max_bytes=maximum,
                     timezone="UTC",
                 )
@@ -137,7 +152,7 @@ def _execute(n, args, key, client):
                     items=[
                         dict(
                             **pack(header, "id", "name", "archived", "version"),
-                            role=membership["role"],
+                            role="admin" if u.admin else "member",
                         )
                         for header, membership in mine(s, user)
                     ]
@@ -148,7 +163,7 @@ def _execute(n, args, key, client):
                     id=pid,
                     name=a["name"],
                     version=1,
-                    members={user: "lead"},
+                    members={user: "member", "admin": "admin"},
                     timezone="UTC",
                     archived=None,
                     findings={},
@@ -163,6 +178,14 @@ def _execute(n, args, key, client):
                 out = pack(p, "id", "version", "name")
             elif not pid:
                 raise Error()
+            elif n == "set_default_project":
+                s.execute(delete(preferences).where(preferences.c.username == user))
+                s.execute(insert(preferences).values(username=user, project_id=pid))
+                out = dict(id=pid, version=p["version"])
+            elif n == "check_evidence":
+                out = evidence(p, a)
+            elif n.endswith("_import") or n == "list_imports":
+                out = manage_import(s, p, n, a, user, client)
             elif n.endswith("_project"):
                 if write and not private_view:
                     require(lead)
@@ -179,6 +202,10 @@ def _execute(n, args, key, client):
                         )
                     else:
                         p["archived"] = now() if n == "archive_project" else None
+                    if n == "archive_project":
+                        s.execute(
+                            delete(preferences).where(preferences.c.project_id == pid)
+                        )
                     p["version"] += 1
                 out = pack(
                     p,
@@ -217,6 +244,13 @@ def _execute(n, args, key, client):
                 search(p, {}, user, counts=out)
             elif n == "get_activity":
                 q = select(Event).where(Event.project == pid)
+                for k, column in [
+                    ("user", Event.user),
+                    ("client", Event.client),
+                    ("operation", Event.action),
+                ]:
+                    if a.get(k):
+                        q = q.where(column == a[k])
                 if a.get("finding_id"):
                     q = q.where(Event.resource == a["finding_id"])
                 out = dict(
@@ -250,6 +284,18 @@ def _execute(n, args, key, client):
             out = dict(out, request_id=rid)
             if a.get("dry_run"):
                 s.expunge(row)
+                s.add(
+                    Event(
+                        id=rid,
+                        user=user,
+                        client=client,
+                        action=n,
+                        project=pid,
+                        resource=a.get("finding_id", pid),
+                        time=now(),
+                        result="dry_run",
+                    )
+                )
                 return out
             if (
                 pid
@@ -257,12 +303,20 @@ def _execute(n, args, key, client):
                 and n != "create_project"
                 and (write or n == "get_export")
             ):
+                if (
+                    u.admin
+                    and user != "admin"
+                    and ("memberships", "", user) not in row.original
+                ):
+                    p["members"].pop(user, None)
                 save(s, row, p)
             if write:
                 s.add(Receipt(id=h, hash=fingerprint, result=out))
-            if write and n.startswith("batch_"):
+            if write and (
+                n.startswith("batch_") or n in ("resume_import", "retry_import")
+            ):
                 for item in out["items"]:
-                    if "id" in item:
+                    if item.get("id"):
                         s.add(
                             Event(
                                 id=uid(),
@@ -284,10 +338,22 @@ def _execute(n, args, key, client):
                         action=n,
                         project=pid,
                         resource=a.get("finding_id")
+                        or a.get("import_id")
+                        or a.get("attachment_id")
+                        or a.get("export_id")
+                        or out.get("export_id")
+                        or out.get("attachment_id")
                         or a.get("report_id")
                         or out.get("id", pid),
                         time=now(),
-                        result="ok",
+                        result="partial_failure"
+                        if out.get("failed")
+                        or any(
+                            i.get("error")
+                            for i in out.get("items", [])
+                            if isinstance(i, dict) and n.startswith("batch_")
+                        )
+                        else "ok",
                     )
                 )
             return out

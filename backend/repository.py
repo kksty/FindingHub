@@ -17,7 +17,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from .db import Project
+from .db import Project, User
 
 schema = MetaData()
 Project.__table__.to_metadata(schema)
@@ -27,6 +27,34 @@ accounts = Table(
     Column("user_id", String, primary_key=True),
     Column("password_hash", String, nullable=False),
 )
+preferences = Table(
+    "default_projects",
+    schema,
+    Column("username", String, primary_key=True),
+    Column("project_id", String, nullable=False),
+)
+imports = Table(
+    "import_jobs",
+    schema,
+    Column("id", String, primary_key=True),
+    Column("project_id", String, index=True),
+    Column("username", String),
+    Column("updated", String),
+    Column("data", JSON),
+)
+documents = Table(
+    "finding_search",
+    schema,
+    Column("project_id", String, primary_key=True),
+    Column("key", String, primary_key=True),
+    Column("body", String, nullable=False),
+)
+
+
+def document(value):
+    return " ".join(value.get(k, "") for k in ("title", "content", "number")).casefold()
+
+
 children = ("discoveries", "revisions", "relations", "retests")
 collections = {
     "findings": "findings",
@@ -91,19 +119,36 @@ def split(p):
     return header, rows
 
 
-def sync(db, p, old):
+def sync(db, p, old, indexed=True):
     header, current = split(p)
     added = {}
     for key in old.keys() - current.keys():
         table, parent, k = key
+        if indexed and table == "findings":
+            db.execute(
+                delete(documents).where(
+                    documents.c.project_id == p["id"], documents.c.key == k
+                )
+            )
         t = tables[table]
         db.execute(
             delete(t).where(
                 t.c.project_id == p["id"], t.c.parent == parent, t.c.key == k
             )
         )
+    docs = []
     for key, (pos, value) in current.items():
         table, parent, k = key
+        if indexed and table == "findings" and old.get(key) != (pos, value):
+            body = document(value)
+            if key not in old:
+                docs.append(dict(project_id=p["id"], key=k, body=body))
+            elif body != document(old[key][1]):
+                db.execute(
+                    update(documents)
+                    .where(documents.c.project_id == p["id"], documents.c.key == k)
+                    .values(body=body)
+                )
         if key not in old:
             added.setdefault(table, []).append(
                 dict(
@@ -121,6 +166,8 @@ def sync(db, p, old):
                 .where(t.c.project_id == p["id"], t.c.parent == parent, t.c.key == k)
                 .values(position=pos, payload=value)
             )
+    if docs:
+        db.execute(insert(documents), docs)
     for name, rows in added.items():
         db.execute(insert(tables[name]), rows)
     return header
@@ -132,11 +179,18 @@ def load(
     summary=False,
     files_only=False,
     keyword="",
+    term="",
     only_members=False,
     job_id=None,
     skip_jobs=False,
 ):
     p = {**header, "members": {}, **{k: {} for k in collections.values()}}
+    matched = None
+    if term:
+        matched = select(documents.c.key).where(
+            documents.c.project_id == header["id"],
+            documents.c.body.contains(term.casefold(), autoescape=True),
+        )
     original = {}
     for name, t in tables.items():
         if only_members and name != "memberships":
@@ -171,13 +225,26 @@ def load(
             .where(t.c.project_id == header["id"])
             .order_by(t.c.position)
         )
+        if matched is not None:
+            if name == "findings":
+                q = q.where(t.c.key.in_(matched))
+            elif name in children or name == "report_items":
+                if not p["findings"]:
+                    continue
+                col = t.c.key if name == "report_items" else t.c.parent
+                if db.dialect.name == "postgresql":
+                    from sqlalchemy import any_
+
+                    q = q.where(col == any_(list(p["findings"])))
+                else:
+                    q = q.where(col.in_(matched))
         if name == "export_jobs" and job_id is not None:
             q = q.where(t.c.key == job_id)
         for r in db.execute(q):
             value = r.payload
             original[name, r.parent, r.key] = (r.position, value)
             if name == "memberships":
-                p["members"][r.key] = value["role"]
+                p["members"][r.key] = "admin" if r.key == "admin" else "member"
             elif name in collections:
                 p[collections[name]][r.key] = dict(value)
                 if name == "findings":
@@ -188,6 +255,7 @@ def load(
                 p["reports"][r.parent]["items"].append(value)
             else:
                 p["findings"][r.parent][name].append(value)
+    p["members"]["admin"] = "admin"
     return p, original
 
 
@@ -203,6 +271,8 @@ def save(s, row, p):
 
 def mine(s, user):
     m = tables["memberships"]
+    if s.get(User, user).admin:
+        return [(x, dict(role="admin")) for x in s.scalars(select(Project.data))]
     return s.execute(
         select(Project.data, m.c.payload)
         .join_from(Project, m, Project.id == m.c.project_id)

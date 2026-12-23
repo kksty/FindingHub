@@ -13,7 +13,7 @@ def upgrade():
     schema.create_all(db, tables=[*tables.values(), schema.tables["accounts"]])
     projects = schema.tables["projects"]
     for row in db.execute(select(projects)).all():
-        header = sync(db, row.data, {})
+        header = sync(db, row.data, {}, indexed=False)
         db.execute(update(projects).where(projects.c.id == row.id).values(data=header))
     if db.dialect.name == "postgresql":
         for table, field in [

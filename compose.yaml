@@ -29,6 +29,26 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      hub:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-HubDB_2026!}
+    networks: [private]
+    volumes:
+      - files:/files:ro
+      - ${BACKUP_ROOT:-./backup}:/backup
+      - ./backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/bash","/backup.sh"]
+    command: ["watch"]
 networks:
   private:
     internal: true

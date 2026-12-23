@@ -34,11 +34,8 @@ const badges: any = {
   due: AlarmClock,
   retest: RefreshCcw,
 };
-const roles: any = {
-  reader: "只读成员",
-  contributor: "贡献者",
-  lead: "项目负责人",
-};
+const ImportPanel = defineAsyncComponent(() => import("./ImportPanel.vue"));
+const panel = ref("");
 const users = ref<any[]>([]),
   compact = ref(false),
   advanced = ref(false),
@@ -71,10 +68,8 @@ const states: Record<string, string> = {
 const params = new URLSearchParams(window.location.search);
 const val = (k: string) => params.get(k) || "";
 const username = ref(""),
-  password = ref(""),
-  byToken = ref(false);
-const token = ref(""),
-  me = ref<any>(),
+  password = ref("");
+const me = ref<any>(),
   projects = ref<any[]>([]),
   pid = ref(val("project")),
   page = ref(+val("page") || 0),
@@ -164,15 +159,7 @@ async function showViews() {
   viewList.value = (await api("list_views")).items;
   viewDialog.value = true;
 }
-const lead = computed(() => project.value.members?.[me.value?.user] === "lead");
-const reader = computed(
-  () => project.value.members?.[me.value?.user] === "reader",
-);
-const canWrite = computed(
-  () =>
-    project.value.members?.[me.value?.user] !== "reader" &&
-    !project.value.archived,
-);
+const canWrite = computed(() => !project.value.archived);
 const trend = computed(() =>
   Object.entries(stats.value.trend || {}).map(([day, total]) => ({
     day,
@@ -185,14 +172,12 @@ const stats = ref<any>({}),
   selected = ref<any[]>([]),
   project = ref<any>({}),
   reports = ref<any[]>([]),
-  tokens = ref<any[]>([]),
   busy = ref(false),
   error = ref(""),
   detail = ref<any>(),
   compare = ref<any>(),
   activity = ref<any[]>([]),
   report = ref<any>(),
-  secret = ref(""),
   draft = ref<any>(),
   files = ref<{ file: File; path: string; uploaded?: string }[]>([]),
   saving = ref(false),
@@ -200,7 +185,6 @@ const stats = ref<any>({}),
   purpose = ref("regular"),
   drag = ref(0);
 const auth = () => ({
-  Authorization: "Bearer " + token.value,
   "X-Client": "web",
 });
 const group = (n: string) =>
@@ -229,6 +213,10 @@ async function api(n: string, a: any = {}, write = false) {
     body: JSON.stringify(body),
   });
   const data = await res.json();
+  if (res.status === 401 && me.value) {
+    location.replace("/");
+    throw Error("请重新登录");
+  }
   if (!res.ok)
     throw Error(
       (
@@ -251,7 +239,7 @@ async function api(n: string, a: any = {}, write = false) {
   return data;
 }
 async function signIn() {
-  if (!byToken.value) {
+  {
     const res = await fetch("/api/v1/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -264,20 +252,23 @@ async function signIn() {
       throw Error(
         res.status === 429 ? "登录过于频繁，请稍后再试" : "账号或密码错误",
       );
-    token.value = (await res.json()).token;
+
     password.value = "";
   }
   await login();
 }
 async function login() {
   me.value = await api("get_context");
-  sessionStorage.hub = token.value;
+
   projects.value = (await api("list_projects")).items;
   if (!projects.value.some((p) => p.id === pid.value))
-    pid.value = projects.value[0]?.id || "";
+    pid.value =
+      projects.value.find((p) => p.id === me.value.default_project_id)?.id ||
+      projects.value[0]?.id ||
+      "";
   await load();
 }
-async function load(next = false) {
+async function load(next = false, searchOnly = false) {
   if (!next) {
     cursor.value = [];
     selected.value = [];
@@ -301,11 +292,16 @@ async function load(next = false) {
   try {
     if (page.value === 4 && me.value.admin)
       users.value = (await api("control/users")).items;
-    if (page.value === 4) tokens.value = (await api("control/tokens")).items;
+
     if (!pid.value) return;
-    project.value = await api("get_project");
-    stats.value = await api("get_statistics");
-    reports.value = (await api("list_reports")).items;
+    if (!searchOnly && !next) {
+      project.value = await api("get_project");
+      if (page.value !== 4) {
+        stats.value = await api("get_statistics");
+        reports.value = (await api("list_reports")).items;
+      }
+    }
+    if (page.value >= 3) return;
     pool.value = await api("search_findings", {
       ...searchArgs.value,
       cursor: cursor.value.at(-1),
@@ -335,10 +331,8 @@ async function createProject() {
   }
 }
 onMounted(() => {
-  if (sessionStorage.hub) {
-    token.value = sessionStorage.hub;
-    return login();
-  }
+  sessionStorage.removeItem("hub");
+  login().catch(() => {});
 });
 const ids = computed(() => selected.value.map((x) => x.id));
 const handoff = ref("");
@@ -348,6 +342,21 @@ const selection = computed(() => ({
     selected.value.map((x) => [x.id, x.version]),
   ),
 }));
+const issueLabels: any = {
+  empty_content: "缺少正文",
+  attachment_incomplete: "附件未完成",
+  missing_reference: "缺少附件",
+  missing_file: "原件丢失",
+  integrity: "大小或摘要不符",
+  unreadable: "无法读取",
+};
+const evidence = ref<any>();
+async function checkEvidence(batch?: any) {
+  evidence.value = await api(
+    "check_evidence",
+    batch ? { report_id: batch.id } : { finding_ids: ids.value },
+  );
+}
 function shareSelection(batch?: any) {
   const items = batch
     ? batch.items.map((i) => ({
@@ -367,28 +376,16 @@ function shareSelection(batch?: any) {
         expected_version: batch.version,
       }
     : { project_id: pid.value, ...selection.value };
-  if (reader.value) {
-    const calls = batch
-      ? [
-          {
-            tool: "get_report",
-            arguments: { project_id: pid.value, report_id: batch.id },
-          },
-        ]
-      : items.map((x) => ({
-          tool: "get_finding",
-          arguments: { project_id: pid.value, finding_id: x.finding_id },
-        }));
-    handoff.value = JSON.stringify(
-      { source: "FindingHub", calls, items },
-      null,
-      2,
-    );
-    return;
-  }
   handoff.value = JSON.stringify(
     {
       source: "FindingHub",
+      preflight: {
+        tool: "check_evidence",
+        arguments: {
+          project_id: pid.value,
+          ...(batch ? { report_id: batch.id } : { finding_ids: ids.value }),
+        },
+      },
       tool: batch ? "export_report" : "export_findings",
       arguments: request,
       items,
@@ -628,7 +625,6 @@ const editableReport = computed(
     canWrite.value &&
     report.value &&
     !report.value.cancelled &&
-    (lead.value || report.value.owner === me.value.user) &&
     (!report.value.items.length ||
       report.value.items.some((i) => i.status !== "delivered")),
 );
@@ -696,18 +692,21 @@ function reorder(to: number) {
   return updateReport("update_report_items", { order });
 }
 async function control(op: string, data: any) {
-  const r = await api("control/" + op, data, true);
-  if (r.token) secret.value = r.token;
+  await api("control/" + op, data, true);
   if (op === "change_password") return;
   await load();
+}
+async function settingsDefault() {
+  await api("set_default_project", {}, true);
+  me.value.default_project_id = pid.value;
+  ElMessage.success("已设为 Web 和 Agent 的默认项目");
 }
 async function settings(n: string, a: any = {}) {
   await api(n, { expected_version: project.value.version, ...a }, true);
   await login();
 }
 async function logout() {
-  if (token.value.startsWith("session."))
-    await api("control/logout").catch(() => {});
+  await api("control/logout").catch(() => {});
   sessionStorage.removeItem("hub");
   location.href = "/";
 }
@@ -849,33 +848,17 @@ const confirm = window.confirm.bind(window),
         >
         <h2>欢迎回来</h2>
         <p>登录团队漏洞台账</p>
-        <template v-if="!byToken"
-          ><el-input
-            v-model="username"
-            placeholder="账号"
-            autocomplete="username" /><el-input
-            v-model="password"
-            type="password"
-            placeholder="平台密码"
-            autocomplete="current-password"
-            show-password
-        /></template>
         <el-input
-          v-else
+          v-model="username"
+          placeholder="账号"
+          autocomplete="username"
+        /><el-input
+          v-model="password"
           type="password"
-          v-model="token"
-          placeholder="Web 访问令牌"
+          placeholder="平台密码"
+          autocomplete="current-password"
           show-password
-        /><el-button type="primary" native-type="submit">登录</el-button
-        ><el-button
-          link
-          native-type="button"
-          @click="
-            byToken = !byToken;
-            token = '';
-          "
-          >{{ byToken ? "使用账号密码" : "使用 Web 令牌" }}</el-button
-        >
+        /><el-button type="primary" native-type="submit">登录</el-button>
       </form>
     </div>
   </div>
@@ -930,20 +913,44 @@ const confirm = window.confirm.bind(window),
         <div>
           <h1>{{ pages[page] }}</h1>
           <small v-if="pid"
-            >{{ roles[project.members?.[me.user]] }}　·　{{
+            >{{ me.admin ? "管理员" : "项目成员" }}　·　{{
               Object.keys(project.members || {}).length
             }}
             位成员　·　{{ project.timezone }}</small
           >
         </div>
-        <el-button
-          v-if="pid && page < 3 && canWrite"
-          :icon="Plus"
-          type="primary"
-          @click="edit()"
-          >登记漏洞</el-button
-        >
+        <div class="bar" v-if="pid">
+          <el-button
+            v-if="page === 4 && !project.archived"
+            :disabled="me.default_project_id === pid"
+            @click="settingsDefault"
+            >{{
+              me.default_project_id === pid ? "已设为默认项目" : "设为默认项目"
+            }}</el-button
+          >
+          <el-button @click="panel = '操作记录'">操作记录</el-button>
+          <el-button v-if="canWrite" @click="panel = '批量导入'"
+            >批量导入</el-button
+          >
+          <el-button
+            v-if="pid && page < 3 && canWrite"
+            :icon="Plus"
+            type="primary"
+            @click="edit()"
+            >登记漏洞</el-button
+          >
+        </div>
       </header>
+      <ImportPanel
+        v-if="panel"
+        :key="pid"
+        :mode="panel"
+        :api="api"
+        @close="
+          panel = '';
+          load();
+        "
+      />
       <div v-if="exportProgress !== undefined">
         正在打包漏洞资料<el-progress :percentage="exportProgress" />
       </div>
@@ -1009,14 +1016,14 @@ const confirm = window.confirm.bind(window),
               :prefix-icon="Search"
               placeholder="按编号、标题、正文搜索"
               clearable
-              @clear="load()"
-              @keyup.enter="load()"
+              @clear="load(false, true)"
+              @keyup.enter="load(false, true)"
             />
             <el-select
               v-model="queue"
               clearable
               placeholder="全部队列"
-              @change="load()"
+              @change="load(false, true)"
               ><el-option
                 v-for="(label, k) in queues"
                 :key="k"
@@ -1031,12 +1038,12 @@ const confirm = window.confirm.bind(window),
               ><SlidersHorizontal :size="15" />　筛选
               {{ Object.keys(activeFilters).length || "" }}</el-button
             >
-            <el-checkbox v-model="arch" @change="load()"
+            <el-checkbox v-model="arch" @change="load(false, true)"
               >含归档与合并</el-checkbox
             ><el-button
               @click="
                 sort = sort === 'asc' ? 'desc' : 'asc';
-                load();
+                load(false, true);
               "
               >{{ sort === "asc" ? "最早" : "最新" }}</el-button
             >
@@ -1098,20 +1105,21 @@ const confirm = window.confirm.bind(window),
             />
             <el-checkbox v-model="filter.mine">我的库存</el-checkbox
             ><el-checkbox v-model="filter.unclaimed">无人认领</el-checkbox
-            ><el-button type="primary" @click="load()">应用</el-button
+            ><el-button type="primary" @click="load(false, true)"
+              >应用</el-button
             ><el-button @click="go(1)">重置</el-button>
           </div>
           <div class="bar" v-if="ids.length">
             跨页已选 {{ ids.length }} 条
-            <el-button type="primary" @click="shareSelection()"
+            <el-button @click="checkEvidence()">证据检查</el-button
+            ><el-button type="primary" @click="shareSelection()"
               >复制给 Agent</el-button
             >
-            <el-button @click="load()">清空</el-button>
+            <el-button @click="load(false, true)">清空</el-button>
             <template v-if="canWrite">
               <el-button @click="bulk('claim_finding')">认领</el-button
               ><el-button @click="bulk('archive_finding')">归档</el-button
-              ><el-button v-if="lead" @click="bulk('restore_finding')"
-                >恢复</el-button
+              ><el-button @click="bulk('restore_finding')">恢复</el-button
               ><el-button @click="download('export_findings', selection)"
                 >下载原始资料</el-button
               >
@@ -1235,7 +1243,6 @@ const confirm = window.confirm.bind(window),
             r.cancelled ? "已取消" : r.states.map((k) => states[k]).join(" / ")
           }}<el-button @click="showReport(r.id)">查看</el-button
           ><el-button
-            v-if="!reader"
             @click="
               download('export_report', {
                 report_id: r.id,
@@ -1252,12 +1259,30 @@ const confirm = window.confirm.bind(window),
         :users="users"
         :me="me"
         :project="project"
-        :tokens="tokens"
+        :api="api"
         :control="control"
         :logout="logout"
         :settings="settings"
       />
     </main>
+    <el-dialog
+      append-to-body
+      :model-value="!!evidence"
+      @close="evidence = null"
+      title="证据完整性检查"
+      ><template v-if="evidence">
+        <h3>
+          {{ evidence.items.length }} 条记录 ·
+          {{ evidence.ready ? "材料齐全" : "请核对材料" }}
+        </h3>
+        <div v-for="r in evidence.items">
+          <b>{{ r.title }} · v{{ r.version }}</b> {{ r.ready ? "通过" : "" }}
+          <p v-for="i in r.issues">
+            {{ issueLabels[i.code] || i.code }} {{ i.path || i.id }}
+          </p>
+        </div></template
+      ></el-dialog
+    >
     <el-dialog v-model="viewDialog" title="我的视图" width="min(560px,92vw)">
       <p>
         保存当前筛选条件，仅你在这个项目中可见。打开视图时会重新查询最新记录。
@@ -1350,12 +1375,6 @@ const confirm = window.confirm.bind(window),
         ><el-button type="primary" @click="copySelection">复制清单</el-button>
       </div>
     </el-dialog>
-    <el-dialog
-      :model-value="!!secret"
-      title="令牌仅展示一次"
-      @close="secret = ''"
-      ><code>{{ secret }}</code></el-dialog
-    >
     <el-drawer
       :model-value="!!detail"
       @close="detail = null"
@@ -1365,10 +1384,7 @@ const confirm = window.confirm.bind(window),
       <template v-if="detail"
         ><small>{{ detail.id }} · v{{ detail.version }}</small>
         <div class="bar" v-if="canWrite">
-          <el-button
-            v-if="lead || (detail.assignee || detail.created_by) === me.user"
-            @click="edit(detail)"
-            >编辑</el-button
+          <el-button @click="edit(detail)">编辑</el-button
           ><el-button
             v-if="
               (!detail.assignee && !detail.archived && !detail.merged_into) ||
@@ -1379,7 +1395,6 @@ const confirm = window.confirm.bind(window),
             "
             >{{ detail.assignee ? "释放" : "认领" }}</el-button
           ><el-button
-            v-if="lead"
             @click="
               act('assign_finding', detail, {
                 assignee: prompt('用户 ID'),
@@ -1399,7 +1414,7 @@ const confirm = window.confirm.bind(window),
             "
             >复测</el-button
           >
-          <el-button v-if="lead && detail.merged_into" @click="undoMerge"
+          <el-button v-if="detail.merged_into" @click="undoMerge"
             >撤销合并</el-button
           >
         </div>
@@ -1410,11 +1425,7 @@ const confirm = window.confirm.bind(window),
             {{ detail.deadline || "未设定" }}
           </p>
           <el-button
-            v-if="
-              canWrite &&
-              !detail.notified_at &&
-              (lead || (detail.assignee || detail.created_by) === me.user)
-            "
+            v-if="canWrite && !detail.notified_at"
             @click="
               act('update_finding', detail, {
                 notified_at: new Date().toISOString(),
@@ -1528,7 +1539,7 @@ const confirm = window.confirm.bind(window),
           <el-button v-for="(v, k) in decisions" @click="link(k)">{{
             v
           }}</el-button>
-          <el-button v-if="lead" @click="link('merge_findings')"
+          <el-button @click="link('merge_findings')"
             >合并至 {{ compare.number }}</el-button
           >
         </div>
@@ -1554,7 +1565,7 @@ const confirm = window.confirm.bind(window),
           :key="detail.id"
           :finding="detail"
           :activity="activity"
-          :lead="lead"
+          :lead="true"
           :write="canWrite"
           :states="states"
           :timezone="project.timezone"
@@ -1652,12 +1663,11 @@ const confirm = window.confirm.bind(window),
         ></label>
         <label
           >写作负责人
-          <el-select :disabled="!lead" v-model="batchForm.owner"
+          <el-select v-model="batchForm.owner"
             ><el-option
               v-for="(role, id) in project.members"
               :value="id"
-              :label="String(id)"
-              :disabled="role === 'reader'" /></el-select
+              :label="String(id)" /></el-select
         ></label>
         <label v-if="purpose === 'regular'"
           >写作轮次 <el-input-number :min="1" v-model="batchForm.round"
@@ -1675,7 +1685,8 @@ const confirm = window.confirm.bind(window),
       @close="report = null"
       ><template v-if="report"
         ><div class="bar">
-          <el-button
+          <el-button @click="checkEvidence(report)">证据检查</el-button
+          ><el-button
             type="primary"
             :disabled="!report.items.length"
             @click="shareSelection(report)"
@@ -1710,7 +1721,6 @@ const confirm = window.confirm.bind(window),
             @change="(st) => itemStage(i, st)"
             ><el-option
               v-for="st in ['planned', 'drafted', 'reviewed', 'delivered']"
-              :disabled="st === 'delivered' && !lead"
               :label="states[st]"
               :value="st" /></el-select
           ><span v-else>{{ states[i.status] }}</span>
@@ -1726,7 +1736,6 @@ const confirm = window.confirm.bind(window),
         </div>
         <div v-if="editableReport" class="bar">
           <el-button
-            :disabled="st === 'delivered' && !lead"
             v-for="st in [
               'planned',
               'drafted',

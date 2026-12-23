@@ -93,7 +93,35 @@ try:
                 ]
                 == "ready"
             )
-        run(*db, "pg_dump", "-U", "postgres", "-Fc", "-f", "/tmp/hub.dump", "postgres")
+        run(*db, "mkdir", "/backup")
+        run("docker", "cp", "backup.sh", container + ":/backup.sh")
+        run("docker", "cp", str(data), container + ":/files")
+        backup = [
+            *db,
+            "env",
+            "PGUSER=postgres",
+            "PGDATABASE=postgres",
+            "bash",
+            "/backup.sh",
+        ]
+        run(*backup, "upgrade")
+        run(*backup, "tick")
+        archive = output(*db, "ls", "/backup/daily")
+        run(*backup, "tick")
+        assert archive == output(*db, "ls", "/backup/daily")
+        run(
+            *db,
+            "psql",
+            "-U",
+            "postgres",
+            "-c",
+            "update backup_policy set requested=true,keep_count=1",
+        )
+        run(*backup, "tick")
+        latest = output(*db, "ls", "/backup/daily")
+        assert latest != archive and len(latest.splitlines()) == 1
+        run(*db, "tar", "-xzf", "/backup/daily/" + latest, "-C", "/tmp")
+        run(*db, "sh", "-ec", "cd /tmp && sha256sum -c SHA256SUMS")
         run(*db, "createdb", "-U", "postgres", "restored")
         run(
             *db, "pg_restore", "-U", "postgres", "-e", "-d", "restored", "/tmp/hub.dump"
@@ -139,7 +167,7 @@ try:
         restored = projects("restored")
         assert restored == projects("postgres")
         files = Path(folder) / "restored"
-        shutil.copytree(data, files)
+        run("docker", "cp", container + ":/tmp/files", str(files))
         count = 0
         for p in restored:
             for k, b in p["files"].items():

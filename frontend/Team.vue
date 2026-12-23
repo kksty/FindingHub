@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import BackupSettings from "./BackupSettings.vue";
 import { ElMessage } from "element-plus";
 import { UserPlus, KeyRound, ShieldCheck, UsersRound } from "lucide-vue-next";
 const prompt = window.prompt.bind(window);
@@ -7,25 +8,18 @@ const props = defineProps<{
   me: any;
   project: any;
   users: any[];
-  tokens: any[];
+
   control: Function;
+  api: Function;
   settings: Function;
   logout: Function;
 }>();
 const tab = ref(
   props.project.id ? "members" : props.me.admin ? "accounts" : "access",
 );
-const lead = computed(() => props.project.members?.[props.me.user] === "lead");
-const roles: any = {
-  lead: "负责人",
-  contributor: "贡献者",
-  reader: "只读成员",
-};
+const lead = computed(() => props.me.admin);
 const form = ref<any>(),
   member = ref(""),
-  role = ref("contributor"),
-  days = ref(30),
-  scope = ref("write"),
   saving = ref(false);
 function passwordDialog(op: string, user = "") {
   form.value = { op, user, password: "", current_password: "" };
@@ -56,8 +50,23 @@ async function grant(user: string, role: string) {
   });
   member.value = "";
 }
+async function changeAdmin(u: any) {
+  const action = u.admin ? "撤销管理员权限" : "授予管理员权限";
+  if (
+    !confirm(
+      "为 " +
+        u.name +
+        " " +
+        action +
+        "？管理员可访问全部项目并管理普通账号和备份，变更后该用户需要重新登录。",
+    )
+  )
+    return;
+  await props.control(u.admin ? "revoke_admin" : "grant_admin", { user: u.id });
+  ElMessage.success("权限已更新");
+}
 function toggle(u: any) {
-  if (!u.disabled && !confirm("停用账号将撤销其全部令牌，是否继续？")) return;
+  if (!u.disabled && !confirm("停用账号将结束其全部会话，是否继续？")) return;
   return props.control(u.disabled ? "enable" : "disable", { user: u.id });
 }
 </script>
@@ -85,32 +94,22 @@ function toggle(u: any) {
                 :value="u.id"
                 :label="u.name"
             /></el-select>
-            <el-select v-model="role"
-              ><el-option
-                v-for="(label, k) in roles"
-                :label="label"
-                :value="k" /></el-select
-            ><el-button type="primary" @click="grant(member, role)"
+            <el-button type="primary" @click="grant(member, 'member')"
               >添加成员</el-button
             ></template
           >
         </div>
         <div v-for="(r, user) in project.members" class="person">
-          <span class="avatar">{{ String(user)[0].toUpperCase() }}</span
-          ><b>{{ user }} {{ user === me.user ? "（我）" : "" }}</b
-          ><template v-if="lead && user !== me.user"
-            ><el-select :model-value="r" @change="(v) => grant(String(user), v)"
-              ><el-option
-                v-for="(label, k) in roles"
-                :label="label"
-                :value="k" /></el-select
+          <span class="avatar">{{ String(user)[0].toUpperCase() }}</span><b
+            >{{ user }} {{ user === me.user ? "（我）" : "" }}</b
+          ><template v-if="lead && user !== me.user && user !== 'admin'"
             ><el-button
               link
               type="danger"
               @click="grant(String(user), 'remove')"
               >移除</el-button
             ></template
-          ><span v-else>{{ roles[r] }}</span>
+          ><span v-else>{{ user === "admin" ? "管理员" : "成员" }}</span>
         </div>
         <div v-if="lead" class="bar">
           <el-button
@@ -144,10 +143,21 @@ function toggle(u: any) {
           >
         </div>
         <div v-for="u in users" class="person">
-          <span class="avatar">{{ u.name[0].toUpperCase() }}</span
-          ><b>{{ u.name }}</b
+          <span class="avatar">{{ u.name[0].toUpperCase() }}</span><b>{{
+            u.name
+          }}</b
           ><span>{{ u.admin ? "管理员" : u.disabled ? "已停用" : "正常" }}</span
-          ><template v-if="!u.admin"
+          ><el-button
+            v-if="me.user === 'admin' && u.id !== 'admin'"
+            link
+            @click="changeAdmin(u)"
+            >{{ u.admin ? "撤销管理员" : "设为管理员" }}</el-button
+          ><template
+            v-if="
+              u.id !== 'admin' &&
+              u.id !== me.user &&
+              (!u.admin || me.user === 'admin')
+            "
             ><el-button link @click="passwordDialog('reset_password', u.id)"
               >重置密码</el-button
             ><el-button link @click="toggle(u)">{{
@@ -156,7 +166,10 @@ function toggle(u: any) {
           >
         </div>
       </el-tab-pane>
-      <el-tab-pane name="access" label="账号与令牌">
+      <el-tab-pane v-if="me.admin" name="backup" label="自动备份"
+        ><BackupSettings v-if="tab === 'backup'" :api="api"
+      /></el-tab-pane>
+      <el-tab-pane name="access" label="我的账号">
         <div class="bar">
           <KeyRound />
           <h3>{{ me.name }} · 访问凭证</h3>
@@ -170,25 +183,6 @@ function toggle(u: any) {
           管理员密码通过服务器 .env 配置。单文件上限
           {{ me.max_bytes / 1000000 }} MB。
         </p>
-        <div class="bar">
-          <el-select v-model="scope"
-            ><el-option label="MCP 读写" value="write" /><el-option
-              label="MCP 只读"
-              value="read" /><el-option label="Web" value="web" /></el-select
-          ><el-input-number v-model="days" :min="1" :max="365" />天<el-button
-            @click="control('issue', { scope, days })"
-            >签发令牌</el-button
-          >
-        </div>
-        <div v-for="t in tokens" class="person">
-          <b>{{ t.scope }} · {{ t.id.slice(0, 8) }}</b
-          >到期 {{ t.expires.slice(0, 10)
-          }}<el-button
-            :disabled="!!t.revoked"
-            @click="control('revoke', { id: t.id })"
-            >{{ t.revoked ? "已撤销" : "撤销" }}</el-button
-          >
-        </div>
       </el-tab-pane>
     </el-tabs>
   </article>
@@ -217,7 +211,7 @@ function toggle(u: any) {
       /><small>{{
         form.op === "create_user"
           ? "创建后在项目成员中分配权限。"
-          : "更改密码将撤销该账号的所有会话和令牌。"
+          : "更改密码将撤销该账号的所有会话。"
       }}</small
       ><el-button type="primary" :loading="saving" native-type="submit"
         >保存账号</el-button

@@ -1,13 +1,13 @@
 # REST 与 MCP 对应表
 
-所有业务路由使用 POST 和 JSON。令牌通过 Authorization Bearer 传入。请求体与 MCP 同名工具一致，字段见 [OpenAPI](http://127.0.0.1:18766/docs)。成功返回 request_id，业务错误返回 code、message、retryable 与 request_id。MCP 错误设置 isError。
+所有业务路由使用 POST 和 JSON。业务接口使用 HTTP Basic 或登录后的 HttpOnly Cookie，客户端可发送 X-Client 名称。请求体与 MCP 同名工具一致，字段见 [OpenAPI](http://127.0.0.1:18766/docs)。成功返回 request_id，业务错误返回 code、message、retryable 与 request_id。MCP 错误设置 isError。
 
 |MCP|REST|用途|
 |---|---|---|
-|get_context|/api/v1/findings/get_context|先查本人 ID、时区、限制与令牌范围。只读。仅限授权范围|
+|get_context|/api/v1/findings/get_context|先查本人 ID、时区、限制与默认项目。只读。仅限授权范围|
 |list_projects|/api/v1/projects/list_projects|返回项目 ID 与角色。只读。仅限授权范围|
 |get_project|/api/v1/projects/get_project|读取成员和项目约定。只读。仅限授权范围|
-|create_project|/api/v1/projects/create_project|新建项目并成为负责人。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|create_project|/api/v1/projects/create_project|新建项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |update_project|/api/v1/projects/update_project|修改项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
@@ -46,6 +46,14 @@
 |update_report_items|/api/v1/reports/update_report_items|仅标记已写进报告的条目，其余保持原状态。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |update_report_status|/api/v1/reports/update_report_status|仅登记已发生的进度，依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |export_report|/api/v1/reports/export_report|下载批次中固定版本的原文和附件，不生成报告，不改变交付状态。建议传入批次 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|set_default_project|/api/v1/projects/set_default_project|设为本账号的默认项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|preview_import|/api/v1/findings/preview_import|预览最多500条 create_finding 参数，支持 client_ref，检查库内和批内重复与缺件。只读。仅限授权范围|
+|create_import|/api/v1/findings/create_import|保存待导入记录及来源，随后用 resume_import 分段提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|list_imports|/api/v1/findings/list_imports|查看本人最近100个任务，管理员可查看项目所有任务。只读。仅限授权范围|
+|get_import|/api/v1/findings/get_import|查看逐行结果和来源。只读。仅限授权范围|
+|resume_import|/api/v1/findings/resume_import|继续最多20条待处理记录，使用新幂等键继续下一段。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|retry_import|/api/v1/findings/retry_import|仅重试失败行，items 可用 row 行号和完整新参数修正失败行。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|check_evidence|/api/v1/findings/check_evidence|写报告前检查正文、引用和附件实际内容，支持漏洞列表或报告快照。只读。仅限授权范围|
 |get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
 |get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|
 |batch_manage_findings|/api/v1/findings/batch_manage_findings|原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
@@ -53,13 +61,13 @@
 |save_view|/api/v1/findings/save_view|保存私人筛选。filters 使用 search_findings 参数，不含项目和分页。覆盖时同时传视图 ID 和版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |delete_view|/api/v1/findings/delete_view|删除本人保存的筛选，不删除漏洞。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 
-POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。[本地管理 MCP](CONTROL.md) 和 Web 控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、issue、tokens、revoke、logout、member。新建用户可传 user 和 password。
+POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。[本地管理 MCP](CONTROL.md) 和 Web 控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、grant_admin、revoke_admin、backup_status、backup_settings、backup_now、logout、member。新建用户需传 user 和 password。
 
 附件按服务端返回的 /transfer/ 相对路径传输，票据有效期十分钟。get_export 状态为 queued 或 running 时继续轮询，ready 时检查 missing 并下载，failed 时保留原业务状态。
 
 ## Web 选择清单
 
-只读成员的清单包含 calls 和 items，按 calls 调用 get_finding 或 get_report 查看资料。具备导出权限时，复制的 JSON 包含 tool、arguments 和 items。仅允许调用已连接实例的 export_findings 或 export_report。先确认用户意图及项目范围，取回时给 arguments 补上唯一的 idempotency_key。漏洞清单的 expected_versions 必须覆盖全部 finding_ids，批次清单使用 expected_version。版本冲突时重新读取并核对范围，不要移除版本约束重试。下载需要项目权限和有效凭证。
+先执行清单中的 preflight 检查材料。复制的 JSON 包含 tool、arguments 和 items。仅允许调用已连接实例的 export_findings 或 export_report。先确认用户意图及项目范围，取回时给 arguments 补上唯一的 idempotency_key。漏洞清单的 expected_versions 必须覆盖全部 finding_ids，批次清单使用 expected_version。版本冲突时重新读取并核对范围，不要移除版本约束重试。下载需要项目权限和有效凭证。
 
 ## 并发与个人视图
 
@@ -74,3 +82,7 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 ## 按批次核对写作状态
 
 search_findings 未传 report_id 时显示当前有效常规轮次的状态。已交付后开启下一轮，优先显示进行中的轮次。指定 report_id 时按该批次自己的条目状态筛选，包括通报、汇总和复测。update_report_items 的 items 中每个 finding_id 只能出现一次，退回需要非空理由。
+
+## 分段导入
+
+preview_import 接收 items 数组，每行使用 create_finding 的业务字段，可带 client_ref 和正整数 source_row 标记原始行号。对照预览结果后，向 create_import 提交所选 items 和 source。使用返回的 id 作为 import_id 调用 resume_import，直至 pending 为 0。网络错误重放同一幂等键，每个新分段换键。get_import 查看逐行结果。retry_import 不传 items 时取最多 20 条失败记录。传入 items 时仅处理指定的 1 到 20 行，row 为任务内行号，保留原 source_row。修正参数示例为 `{"items":[{"row":2,"content":"补齐材料"}]}`。断点粒度为记录，二进制附件先按原上传接口完成。check_evidence 传 finding_ids 或 report_id，后者根据批次固定版本验证。

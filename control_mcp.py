@@ -1,7 +1,6 @@
 """Optional local stdio adapter for FindingHub control-plane operations."""
 
 import os
-from pathlib import Path
 from typing import Literal, Any
 from urllib.parse import urlsplit
 
@@ -10,7 +9,7 @@ from mcp.server.fastmcp import FastMCP
 
 server = FastMCP(
     "FindingHub control",
-    instructions="仅在用户明确指定账号、项目及变更范围时执行管理操作。不要请求或输出密码、令牌。",
+    instructions="仅在用户明确指定账号、项目及变更范围时执行管理操作。不要请求或输出密码。",
 )
 base = os.getenv("FINDINGHUB_URL", "http://127.0.0.1:18766").rstrip("/")
 origin = urlsplit(base)
@@ -30,7 +29,7 @@ if (
 ):
     raise SystemExit("请指定 HTTPS 服务根地址或本机 HTTP 地址")
 client = httpx.Client(base_url=base, trust_env=False, timeout=15)
-credential = os.getenv("FINDINGHUB_WEB_TOKEN")
+logged_in = False
 
 
 def secret(key):
@@ -40,14 +39,12 @@ def secret(key):
     return value
 
 
-def send(path, data, token=None):
+def send(path, data):
     try:
         r = client.post(
             "/api/v1/" + path,
             json=data,
-            headers={"Authorization": "Bearer " + token, "X-Client": "web"}
-            if token
-            else {},
+            headers={"X-Client": "control-mcp"},
         )
         result = r.json()
     except httpx.HTTPError, ValueError:
@@ -58,12 +55,11 @@ def send(path, data, token=None):
 
 
 def invoke(op, **data):
-    global credential
-    if not credential:
-        credential = send(
-            "login", dict(username=secret("USERNAME"), password=secret("PASSWORD"))
-        )["token"]
-    return send(op, data, credential)
+    global logged_in
+    if not logged_in:
+        send("login", dict(username=secret("USERNAME"), password=secret("PASSWORD")))
+        logged_in = True
+    return send(op, data)
 
 
 @server.tool()
@@ -84,12 +80,6 @@ def list_users() -> dict[str, Any]:
     return invoke("control/users")
 
 
-@server.tool()
-def list_tokens() -> dict[str, Any]:
-    """查看本人令牌元数据，不返回凭证。"""
-    return invoke("control/tokens")
-
-
 def change(op, key, confirm, **args):
     if confirm is not True or not key.strip() or len(key) > 150:
         raise ValueError("需要明确确认和唯一幂等键")
@@ -100,12 +90,12 @@ def change(op, key, confirm, **args):
 def set_member(
     project_id: str,
     user: str,
-    role: Literal["lead", "reader", "contributor", "remove"],
+    role: Literal["member", "remove"],
     expected_version: int,
     idempotency_key: str,
     confirm: bool = False,
 ) -> dict[str, Any]:
-    """项目负责人添加、调整或移除成员，先查项目版本。"""
+    """管理员添加或移除成员，先查项目版本。"""
     return change(
         "member",
         idempotency_key,
@@ -143,41 +133,6 @@ def change_password(idempotency_key: str, confirm: bool = False) -> dict[str, An
         current_password=secret("PASSWORD"),
         password=secret("NEW_PASSWORD"),
     )
-
-
-@server.tool()
-def revoke_token(
-    token_id: str, idempotency_key: str, confirm: bool = False
-) -> dict[str, Any]:
-    """按 ID 撤销本人的指定令牌。"""
-    return change("revoke", idempotency_key, confirm, id=token_id)
-
-
-@server.tool()
-def issue_token(
-    scope: Literal["read", "write", "web"],
-    days: int,
-    idempotency_key: str,
-    confirm: bool = False,
-) -> dict[str, Any]:
-    """为本人签发令牌，仅保存到预先指定的新文件，不返回明文。"""
-    path = Path(secret("TOKEN_FILE"))
-    if not path.is_absolute():
-        raise ValueError("需要本机私有目录中的绝对路径")
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except OSError:
-        raise ValueError("令牌文件已存在或无法新建") from None
-    try:
-        with os.fdopen(fd, "w", encoding="utf8") as stream:
-            result = change("issue", idempotency_key, confirm, scope=scope, days=days)
-            if "token" not in result:
-                raise ValueError("该请求已签发，请检查原文件或撤销后重新签发")
-            stream.write(result.pop("token"))
-        return result
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
 
 
 @server.tool()

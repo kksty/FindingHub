@@ -3,14 +3,14 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest, httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from backend.db import engine, Session, User, uid, issue, digest
+from backend.db import engine, Session, User, uid, digest
 from backend.catalog import catalog
 
 url = "http://127.0.0.1:18765"
 
 
 def headers(k):
-    return {"Authorization": "Bearer " + k}
+    return {"Cookie": "hub=" + k}
 
 
 test_password = uid()
@@ -28,7 +28,7 @@ def hub():
             "18765",
             "--no-access-log",
         ],
-        env={**os.environ, "ADMIN_PASSWORD": test_password},
+        env={**os.environ, "ADMIN_PASSWORD": test_password, "LOGIN_LIMIT": "100"},
     )
     try:
         with httpx.Client(base_url=url, trust_env=False) as c:
@@ -41,11 +41,19 @@ def hub():
             else:
                 pytest.fail("startup")
             with Session(engine) as s, s.begin():
-                users = [uid() for _ in range(3)]
-                for u in users:
+                from backend.main import reset
+
+                users = ["admin", uid(), uid()]
+                for u in users[1:]:
                     s.add(User(id=u, name=u))
-                keys = [issue(s, u, "write", 1)["token"] for u in users]
-                web = issue(s, users[0], "web", 1)["token"]
+                    reset(s, u, test_password)
+            keys = [
+                c.post(
+                    "/api/v1/login", json=dict(username=u, password=test_password)
+                ).cookies["hub"]
+                for u in users
+            ]
+            web = keys[0]
 
             def api(n, key=keys[0], code=200, **a):
                 if "idempotency_key" in catalog[n].model_fields:
@@ -69,7 +77,7 @@ def hub():
             assert c.post(
                 "/api/v1/control/member",
                 headers=headers(web),
-                json=dict(project_id=pid, user=users[1], role="contributor"),
+                json=dict(project_id=pid, user=users[1], role="member"),
             ).is_success
             yield (
                 c,
@@ -160,6 +168,8 @@ def test_story(hub, tmp_path):
         "id"
     ]
     api("update_finding", finding_id=rows[1], content="新版", expected_version=2)
+    inspection = api("check_evidence", report_id=rid)
+    assert inspection["ready"] and inspection["items"][0]["version"] == 2
     job = api("export_report", report_id=rid)
     info = asyncio.run(
         remote(a, "get_export", project_id=pid, export_id=job["export_id"])
@@ -286,8 +296,8 @@ def test_browser(hub, tmp_path):
         page.set_default_timeout(4000)
         page.on("pageerror", lambda e: print(e))
         page.goto(url)
-        page.get_by_text("使用 Web 令牌").click()
-        page.get_by_placeholder("Web 访问令牌").fill(web)
+        page.get_by_placeholder("账号", exact=True).fill("admin")
+        page.get_by_placeholder("平台密码").fill(test_password)
         page.get_by_role("button", name="登录", exact=True).click()
         page.get_by_text("跨入口更新", exact=True).first.wait_for()
         page.get_by_label(cross["number"], exact=True).check()
@@ -361,12 +371,20 @@ def test_boundaries(hub):
     )
     api("batch_create_findings", items=[dict(content="should rollback"), {}], code=400)
     assert api("search_findings", keyword="should rollback")["total"] == 0
-    token = c.post(
-        "/api/v1/control/issue", headers=headers(web), json={"scope": "read"}
-    ).json()
-    api("create_finding", token["token"], 403, content="denied")
-    c.post("/api/v1/control/revoke", headers=headers(web), json={"id": token["id"]})
-    api("search_findings", token["token"], 401)
+    assert (
+        c.post(
+            "/api/v1/control/issue", headers=headers(web), json={"scope": "read"}
+        ).status_code
+        == 404
+    )
+    assert (
+        c.post(
+            "/api/v1/findings/get_context",
+            headers={"Authorization": "Bearer " + web},
+            json={},
+        ).status_code
+        == 401
+    )
 
 
 def test_ticket_and_batch(hub):
@@ -415,7 +433,7 @@ def test_admin_login(hub, tmp_path):
 
     async def bootstrap():
         target = "trial-" + uid()[:8]
-        path = tmp_path / "trial-token"
+
         opts = StdioServerParameters(
             command=sys.executable,
             args=["control_mcp.py"],
@@ -425,7 +443,6 @@ def test_admin_login(hub, tmp_path):
                 "FINDINGHUB_PASSWORD": test_password,
                 "FINDINGHUB_TARGET_USER": target,
                 "FINDINGHUB_NEW_PASSWORD": uid(),
-                "FINDINGHUB_TOKEN_FILE": str(path),
             },
         )
         async with stdio_client(opts) as (r, w), ClientSession(r, w) as session:
@@ -440,8 +457,7 @@ def test_admin_login(hub, tmp_path):
 
             assert (await session.call_tool("identity", {})).structuredContent["admin"]
             await change("set_account", action="create_user", user=target)
-            issued = await change("issue_token", scope="write", days=1)
-            key = path.read_text()
+            key = hub[3]
 
             async def write(name, /, **a):
                 return await remote(key, name, idempotency_key=uid(), **a)
@@ -453,7 +469,7 @@ def test_admin_login(hub, tmp_path):
                 project_id=pid,
                 expected_version=proj["version"],
                 user=target,
-                role="contributor",
+                role="member",
             )
             records = await write(
                 "batch_create_findings",
@@ -482,7 +498,7 @@ def test_admin_login(hub, tmp_path):
                 "drafted",
                 "planned",
             ]
-            await change("revoke_token", token_id=issued["id"])
+
             await change("logout")
             assert (await session.call_tool("identity", {})).isError
 
@@ -499,7 +515,8 @@ def test_dsh(hub):
             "PATH": os.environ["PATH"],
             "SYSTEMROOT": os.getenv("SYSTEMROOT", ""),
             "HUB_URL": url + "/mcp",
-            "FINDINGHUB_TOKEN": keys[0],
+            "FINDINGHUB_USERNAME": "admin",
+            "FINDINGHUB_PASSWORD": test_password,
             "PROJECT_ID": pid,
         },
     )
@@ -511,7 +528,7 @@ def test_accounts(hub):
     def login(name, pw, code=200):
         r = c.post("/api/v1/login", json=dict(username=name, password=pw))
         assert r.status_code == code, r.status_code
-        return r.json().get("token")
+        return r.cookies.get("hub")
 
     admin = login("admin", test_password)
 
@@ -525,21 +542,47 @@ def test_accounts(hub):
     ctrl(admin, "create_user", user=user, password=pw)
     member = login(user, pw)
     ctrl(member, "users", 403)
-    ctrl(web, "member", project_id=pid, user=user, role="reader")
-    key = ctrl(member, "issue", scope="write")["token"]
+    ctrl(member, "backup_status", 403)
+    ctrl(
+        admin,
+        "backup_settings",
+        400,
+        folder="../oops",
+        days=1,
+        keep_count=1,
+        enabled=True,
+    )
+    assert (
+        ctrl(
+            admin, "backup_settings", folder="daily", days=7, keep_count=1, enabled=True
+        )["days"]
+        == 7
+    )
+    ctrl(admin, "grant_admin", user=user)
+    ctrl(member, "users", 401)
+    member = login(user, pw)
+    ctrl(member, "users")
+    ctrl(member, "backup_status")
+    ctrl(member, "disable", 403, user="admin")
+    ctrl(member, "grant_admin", 403, user=users[1])
+    api("get_project", member)
+    ctrl(admin, "revoke_admin", user=user)
+    member = login(user, pw)
+    ctrl(member, "users", 403)
+    ctrl(member, "member", 404, project_id=pid, user=user, role="member")
+    ctrl(web, "member", project_id=pid, user=user, role="member")
+    key = member
     api("get_statistics", key)
-    api("create_finding", key, 403, content="denied")
-    ctrl(web, "member", project_id=pid, user=user, role="contributor")
     row = api("create_finding", key, content="member data")
     ctrl(web, "member", project_id=pid, user=user, role="remove")
     api("get_finding", key, 404, finding_id=row["id"])
     nextpw = uid()
     ctrl(member, "change_password", current_password=pw, password=nextpw)
-    ctrl(member, "tokens", 401)
+    ctrl(member, "users", 401)
     login(user, pw, 401)
     member = login(user, nextpw)
     ctrl(admin, "disable", user=user)
-    ctrl(member, "tokens", 401)
+    ctrl(member, "users", 401)
     login(user, nextpw, 401)
     ctrl(admin, "enable", user=user)
     ctrl(admin, "reset_password", user=user, password=pw)
@@ -635,6 +678,12 @@ def test_web_team(hub, tmp_path):
         page.get_by_text("创建项目", exact=True).click()
         page.get_by_text("登记漏洞").wait_for()
         page.locator("nav button").last.click()
+        page.get_by_role("tab", name="自动备份").click()
+        page.get_by_text("启用定期备份").wait_for()
+        page.get_by_role("button", name="保存计划").click()
+        page.get_by_text("已保存备份计划").wait_for()
+        page.get_by_role("button", name="设为默认项目").click()
+        page.get_by_role("button", name="已设为默认项目").wait_for()
         page.get_by_role("tab", name="用户管理").click()
         page.get_by_text("新建用户", exact=True).first.click()
         page.get_by_placeholder("用户账号").fill(username)
@@ -655,6 +704,17 @@ def test_web_team(hub, tmp_path):
         page.locator("nav button").first.click()
         page.get_by_text("订单资料复核", exact=True).first.wait_for()
         page.locator(".el-table").get_by_text("未安排", exact=True).first.wait_for()
+        page.get_by_role("button", name="批量导入").click()
+        page.locator(".el-drawer textarea").first.fill(
+            '[{"title":"订单资料复核","content":"same title"},{"content":"![a](missing.png)"}]'
+        )
+        page.get_by_placeholder("导入来源", exact=False).fill("WebQA")
+        page.get_by_role("button", name="预览入库").click()
+        page.get_by_text("新增 1 · 疑似重复 1 · 缺少附件 1").wait_for()
+        page.get_by_role("button", name="导入所选 1 条").click()
+        page.get_by_text("WebQA · 逐行结果").wait_for()
+        page.keyboard.press("Escape")
+        page.locator(".el-drawer").last.wait_for(state="hidden")
         page.locator("section button").first.click()
         page.get_by_text("订单资料复核", exact=True).first.wait_for()
         page.reload()
@@ -871,21 +931,20 @@ def test_control_agent(hub, tmp_path):
     from mcp.client.stdio import stdio_client
 
     c, users, keys, web, pid, api = hub
-    path = tmp_path / "new-token"
 
-    async def run(token, allowed):
+    async def run(username, allowed):
         opts = StdioServerParameters(
             command=sys.executable,
             args=["control_mcp.py"],
             env={
-                "FINDINGHUB_WEB_TOKEN": token,
+                "FINDINGHUB_USERNAME": username,
+                "FINDINGHUB_PASSWORD": test_password,
                 "FINDINGHUB_URL": url,
-                "FINDINGHUB_TOKEN_FILE": str(path),
             },
         )
         async with stdio_client(opts) as (r, w), ClientSession(r, w) as session:
             await session.initialize()
-            assert len((await session.list_tools()).tools) == 10
+            assert len((await session.list_tools()).tools) == 7
 
             async def call(name, fail=False, **kw):
                 reply = await session.call_tool(name, kw)
@@ -893,21 +952,21 @@ def test_control_agent(hub, tmp_path):
                 return reply.structuredContent
 
             if not allowed:
-                await call("list_tokens", True)
+                await call("list_users", True)
                 return
             assert (await call("identity"))["user"] == users[0]
-            await call("list_users", True)
+            await call("list_users")
             project = await call("project_members", project_id=pid)
             args = dict(
                 project_id=pid,
                 user=users[2],
-                role="reader",
+                role="member",
                 expected_version=project["version"],
                 idempotency_key=uid(),
             )
             await call("set_member", True, **args)
             await call("set_member", **args, confirm=True)
-            assert api("get_project", keys[2])["members"][users[2]] == "reader"
+            assert api("get_project", keys[2])["members"][users[2]] == "member"
             await call(
                 "set_member", True, **{**args, "idempotency_key": uid()}, confirm=True
             )
@@ -921,28 +980,100 @@ def test_control_agent(hub, tmp_path):
                 },
                 confirm=True,
             )
-            result = await call(
-                "issue_token", scope="read", days=1, idempotency_key=uid(), confirm=True
-            )
-            assert "token" not in result
-            key = path.read_text()
-            api("get_statistics", key)
-            await call(
-                "issue_token",
-                True,
-                scope="read",
-                days=1,
-                idempotency_key=uid(),
-                confirm=True,
-            )
-            assert key == path.read_text()
-            await call(
-                "revoke_token",
-                token_id=result["id"],
-                idempotency_key=uid(),
-                confirm=True,
-            )
-            api("get_statistics", key, 401)
 
-    asyncio.run(run(web, True))
-    asyncio.run(run(keys[0], False))
+    asyncio.run(run(users[0], True))
+    asyncio.run(run(users[1], False))
+
+
+def test_imports(hub):
+    c, users, keys, web, pid, api = hub
+    data = [dict(content=f"Q%_中文{i}") for i in range(20)] + [
+        {},
+        dict(content="![a](missing.png)"),
+        dict(content="Q%_中文1"),
+    ]
+    preview = api("preview_import", items=data)["items"]
+    assert preview[-1]["duplicates"] and preview[-2]["missing"] and preview[20]["error"]
+    assert api("search_findings", keyword="q%_中文")["total"] == 0
+    j = api("create_import", items=data, source="qa")["id"]
+    api("get_import", keys[1], 404, import_id=j)
+    key = uid()
+    for _ in range(2):
+        assert api("resume_import", import_id=j, idempotency_key=key)["done"] == 20
+    assert api("resume_import", import_id=j)["failed"] == 1
+    assert (
+        api("retry_import", import_id=j, items=[dict(row=21, content="recovered")])[
+            "done"
+        ]
+        == 23
+    )
+    rows = api("get_import", import_id=j)["items"]
+    assert api("search_findings", keyword="q%_中文")["total"] == 21
+    assert not api("check_evidence", finding_ids=[rows[-2]["id"]])["ready"]
+    assert (
+        api("get_finding", finding_id=rows[0]["id"])["discoveries"][0]["source"] == "qa"
+    )
+    assert api("get_activity", operation="resume_import")["items"][0][
+        "client"
+    ].startswith("rest/")
+    api("set_default_project", keys[1])
+    assert (
+        c.post(
+            "/api/v1/findings/get_context", headers=headers(keys[1]), json={}
+        ).json()["default_project_id"]
+        == pid
+    )
+    api(
+        "update_finding",
+        keys[1],
+        finding_id=rows[0]["id"],
+        expected_version=1,
+        content="changed",
+    )
+    assert api("search_findings", keyword="q%_中文")["total"] == 20
+
+
+def test_import_targeted_retry_and_provenance(hub):
+    c, users, keys, web, pid, api = hub
+    job = api("create_import", items=[{}, dict(source_row=9)], source="selected.json")[
+        "id"
+    ]
+    assert api("resume_import", import_id=job)["failed"] == 2
+    patch = dict(row=2, client_ref="fragment9", content="corrected")
+    api("retry_import", import_id=job, items=[patch, patch], code=400)
+    result = api("retry_import", import_id=job, items=[patch])
+    assert result["failed"] == 1 and len(result["items"]) == 1
+    row = result["items"][0]
+    assert (
+        row["source_row"] == 9
+        and row["version"] == 1
+        and row["client_ref"] == "fragment9"
+    )
+    assert api("get_import", import_id=job)["items"][0]["attempts"] == 1
+    assert api("get_finding", finding_id=row["id"])["discoveries"][0]["row"] == 9
+    api("retry_import", import_id=job, items=[patch], code=400)
+
+
+def test_default_archive(hub):
+    c, users, keys, web, pid, api = hub
+    p = c.post(
+        "/api/v1/projects/create_project",
+        headers=headers(keys[1]),
+        json=dict(name="archive-default", idempotency_key=uid()),
+    ).json()
+
+    def request(group, name, **data):
+        r = c.post("/api/v1/" + group + "/" + name, headers=headers(keys[1]), json=data)
+        assert r.is_success
+        return r.json()
+
+    request(
+        "projects", "set_default_project", project_id=p["id"], idempotency_key=uid()
+    )
+    assert request("findings", "get_context")["default_project_id"] == p["id"]
+    assert c.post(
+        "/api/v1/projects/archive_project",
+        headers=headers(web),
+        json=dict(project_id=p["id"], expected_version=1, idempotency_key=uid()),
+    ).is_success
+    assert request("findings", "get_context")["default_project_id"] is None

@@ -42,14 +42,24 @@ def get(m, k):
 
 
 def auth(s, key):
+    if isinstance(key, tuple):
+        from .main import valid_password
+
+        user, password = key
+        u = s.get(User, user)
+        if not valid_password(s, user, password) or not u or u.disabled:
+            raise Error("unauthorized", 401)
+        return u, None
+    check(key.startswith("session."), "unauthorized", 401)
     t = s.scalar(
         select(Token).where(
+            Token.scope == "session",
             Token.hash == token_hash(key),
             Token.revoked.is_(None),
             Token.expires > now(),
         )
     )
-    if not t or (u := s.get(User, t.user)).disabled:
+    if not t or not (u := s.get(User, t.user)) or u.disabled:
         raise Error("unauthorized", 401)
     return u, t
 
@@ -58,8 +68,10 @@ def project(s, pid, user, lock=True):
     q = select(Project).where(Project.id == pid)
     p = s.scalar(q.with_for_update(read=not lock))
     m = tables["memberships"]
-    if not p or not s.scalar(
-        select(m.c.key).where(m.c.project_id == pid, m.c.key == user)
+    if (
+        not p
+        or not s.get(User, user).admin
+        and not s.scalar(select(m.c.key).where(m.c.project_id == pid, m.c.key == user))
     ):
         raise Error()
     return p
@@ -456,16 +468,6 @@ def finding(p, n, a, user, lead):
                 else f[n[5:]]
             )
         version(f, a)
-        if n in [
-            "assign_finding",
-            "restore_finding",
-            "merge_findings",
-            "undo_merge",
-            "restore_revision",
-        ]:
-            require(lead)
-        if n in ["archive_finding", "update_finding"]:
-            require(lead or (f["assignee"] or f["created_by"]) == user)
     if n == "claim_finding":
         check(
             not f["assignee"] and not f["archived"] and not f["merged_into"],
@@ -478,7 +480,7 @@ def finding(p, n, a, user, lead):
         require(f["assignee"] == user)
         f["assignee"] = None
     if n == "assign_finding":
-        check(a["reason"].strip() and get(p["members"], a["assignee"]) != "reader")
+        check(a["reason"].strip() and a["assignee"] in p["members"])
         f["assignee"] = a["assignee"]
     if n in ["restore_finding", "archive_finding"]:
         f["archived"] = now() if n.startswith("archive") else None

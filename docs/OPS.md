@@ -10,38 +10,39 @@ flowchart LR
   Dispatch --> Files[私有卷]
 ```
 
-默认只监听本机 18766。密码通过根目录 .env 配置，见[快速开始](../README.zh-CN.md)。数据库容器首次健康检查通过本地套接字同步 postgres 密码，随后验证 TCP 登录。pg 卷保存 PostgreSQL 17 数据，files 卷保存以 UUID 命名的原件。保留两个数据卷。部署团队实例时配置 HTTPS、限制到可信网络、设置上传大小和请求速率、关闭代理访问日志，并在代理层限制请求体。不要把内部数据库端口或文件卷公开。令牌由持有人妥善保管，Web 会话使用 sessionStorage。配额见 .env.example。
+默认只监听本机 18766。密码通过根目录 .env 配置，见[快速开始](../README.zh-CN.md)。数据库容器首次健康检查通过本地套接字同步 postgres 密码，随后验证 TCP 登录。pg 卷保存 PostgreSQL 17 数据，files 卷保存以 UUID 命名的原件。保留两个数据卷。部署团队实例时配置 HTTPS、限制到可信网络、设置上传大小和请求速率、关闭代理访问日志，并在代理层限制请求体。不要把内部数据库端口或文件卷公开。Web 会话由 HttpOnly Cookie 保存，12 小时有效。REST 和 MCP 可通过 HTTP Basic 使用账号密码。控制接口需要先登录。升级后旧凭据失效，原只读项目成员获得写权限，必要时由管理员移除。没有密码的旧账号由管理员重置。
 
-业务操作共用 dispatch，在同一 PostgreSQL 事务内检查成员、作用域和版本，项目内写操作获取行锁。迁移 002 将已有项目按成员、漏洞、发现、附件、修订、关联、报告、条目、复测和导出任务拆表。每行使用 JSONB 保存灵活字段，常用查询有专项索引。迁移 003 新增 saved_views 表，按项目和账号存储个人筛选。普通账号的 Argon2id 摘要存于 accounts。导出工作线程以数据库租约领取任务，进程异常退出后最长约一分钟重新领取，下载重新校验身份。令牌、用户、审计和幂等回执单独存表。数据库迁移由启动命令执行。容器健康检查使用 /health。
+## 升级已有实例
 
-## 离线备份
+1. 保存原版本代码、镜像及私密的 .env。先确认有足够空间存放数据库、附件副本与压缩包。数据库用户需能安装 pg_trgm 扩展。默认 Compose 已满足。
+2. 更新代码后从仓库运行 PowerShell 命令 `./upgrade.ps1`。脚本先验证配置和构建镜像，再停止应用与备份服务，用 PostgreSQL 17 客户端备份旧库与附件。备份失败会尝试启动原应用，并中止升级。首次安装直接使用 `docker compose up -d --build --wait`。
+3. 成功生成 backup/upgrades/pre-upgrade-*.tar.gz 后，脚本启动新版本，执行 Alembic 迁移并检查 /health。004 为旧记录回填大小写折叠的标题、正文和编号，建立 GIN 三元组索引并保存导入进度和默认项目。005 保存备份计划。大库需预留回填时间。
+4. 检查登录、项目、附件和备份状态。若升级后异常，保留现场，用原代码和对应升级前备份恢复到另一套空实例，验证后切换。不要在生产库执行 downgrade。
 
-以下命令在仓库根目录执行。选择新的备份目录，保证数据库和附件处于同一停写窗口。备份包含敏感内容，须加密并限制访问。
+## 自动备份
+
+管理员在「设置 → 自动备份」开启或暂停，设置每 1 至 3650 天一次、保留 1 至 100 份。默认首次启动即执行，以后每 24 小时一次，保留 3 份。服务每 15 秒检查一次，到期或手动请求会生成一个 tar.gz 包。失败后 5 分钟重试。手动执行成功也会重置周期。日志用 `docker compose logs backup` 查看。
+
+宿主机根目录默认为项目下的 backup，可在 .env 设置 BACKUP_ROOT 后重建 backup 服务。网页可指定一级子目录，默认 daily。每次成功后只轮换当前子目录中符合系统命名规则的定期与手动包。换目录不清理旧目录。upgrades 专用于升级包，需另行管理。挂载目录请限制访问，压缩包未加密，建议另存加密的异地副本。不要把数据库卷或附件卷用作备份目录。
+
+打包时短暂锁定项目表以同步数据库与原件，复制完成后释放锁再压缩。包内含 hub.dump、files、revision.txt 和 SHA256SUMS。排除会话表数据、临时上传和可再生成的导出包。备份不包含 .env。保留独立的配置副本。
+
+## 隔离恢复
+
+在同版本的单独工作目录准备 .env 和压缩包。指定新 Compose 项目名、独立 BACKUP_ROOT 和空数据卷，先处理端口冲突。以下为 Bash 示例，restore 目录需为空，使用可信备份。
 
 ```sh
-mkdir backup
-docker compose stop hub
-docker compose exec -T db pg_dump -U postgres -Fc -f /tmp/hub.dump postgres
-docker compose cp db:/tmp/hub.dump backup/hub.dump
-docker compose cp hub:/app/data/. backup/files
-docker compose start hub
-```
-
-## 空实例恢复
-
-在隔离的新 Compose 项目下操作。目标必须是空库与空文件卷，不要覆盖运行中的实例。先用原版本代码。将备份置于 backup 目录。
-
-```sh
+set -eu
+export COMPOSE_PROJECT_NAME=findinghub-restore
+mkdir restore
+tar -xzf "$ARCHIVE" -C restore
+(cd restore && sha256sum -c SHA256SUMS)
 docker compose up -d --wait db
-docker compose cp backup/hub.dump db:/tmp/hub.dump
+docker compose cp restore/hub.dump db:/tmp/hub.dump
 docker compose exec -T db pg_restore -e -U postgres -d postgres /tmp/hub.dump
 docker compose build hub
-docker compose run --rm --no-deps --user root -v ./backup/files:/restore:ro hub sh -ec 'cp -R /restore/. /app/data/ && chown -R 10001 /app/data'
-docker compose up -d --wait
+docker compose run --rm --no-deps --user root -v ./restore/files:/restore:ro hub sh -ec 'cp -R /restore/. /app/data/ && chown -R 10001 /app/data'
+docker compose up -d --wait hub
 ```
 
-对照记录数、批次版本和原件 SHA-256。旧令牌会随备份恢复，恢复后核查撤销状态。自动验收在独立测试容器中执行 pg_dump 与 pg_restore 并验证文件副本，未逐行测试上述生产操作命令。
-
-## 升级与回滚
-
-先备份并记录当前提交，检出目标提交，执行 `docker compose up -d --build --wait`。确认健康检查和登录。回滚时使用原提交及匹配的备份恢复到新实例，验证后切换服务。003 的 downgrade 会删除个人视图，002 的 downgrade 会丢失新建账号的密码摘要，初始迁移的 downgrade 会删除业务表，禁止用于生产回滚。
+检查记录数、批次版本和附件摘要，登录后确认备份计划，再启动备份服务。恢复点可能保留正在执行的状态，备份服务启动后会重新判断。项目内普通读写共用成员权限，数据库中保留旧角色值的记录会在后续保存时归一化。
