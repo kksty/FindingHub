@@ -1,6 +1,6 @@
 # v1 验收记录
 
-在安装依赖后运行 `python verify.py`。本地采用 Python 3.14、Node 26、Chrome、PostgreSQL 17。测试使用独立容器、临时文件和虚构材料。20 个集成测试按场景合并验收项，另有迁移、导出恢复及备份对照检查。
+在安装依赖后运行 `python verify.py`。本地采用 Python 3.14、Node 26、Chrome、PostgreSQL 17。测试使用独立容器、临时文件和虚构材料。21 个集成测试按场景合并验收项，另有迁移、导出恢复及备份对照检查。
 
 | 编号 | 可复现检查 | 结果与范围 |
 |---|---|---|
@@ -29,6 +29,7 @@
 | T23 | test_control_agent、test_admin_login | 无网页登录、建账号、建项目、批量登记与按条回写，本地 stdio 的 7 个管理工具发现、项目成员版本检查、会话注销、权限隔离 |
 | T24 | test_imports、test_import_targeted_retry_and_provenance、test_default_archive、test_web_team | 预览、批内重复、缺件、断点、幂等重放、失败修正、默认项目、检索更新和操作来源 |
 | T25 | test_accounts、test_web_team、verify.py | 管理员授权与撤销、备份计划、定期与手动备份轮换、恢复压缩包并验证原件 |
+| T26 | test_mcp_config_download | 浏览器下载 DSH、Codex 与 Claude Code 配置，检查错误密码、配置字段和 MCP 身份。安装了 DSH CLI 时另用隔离的 DSH_HOME 验证配置加载。 |
 
 ## 边界
 

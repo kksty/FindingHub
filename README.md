@@ -2,34 +2,43 @@
 
 **把多个平台产出的漏洞报告整理成团队共享的漏洞库。用自己的 Agent 查重、选取证据、跟踪写作进度，再用自己的 Skill 生成自定义报告。**
 
-[Agent 接入提示词](#agent-接入提示词) · [快速开始](#快速开始) · [部署与备份](docs/OPS.md) · [接口对照表](docs/API.md) · [验收记录](docs/STATUS.md) · [English](README.en.md)
+[一键接入](#一键接入) · [Agent 接入提示词](#agent-接入提示词) · [快速开始](#快速开始) · [部署与备份](docs/OPS.md) · [接口对照表](docs/API.md) · [验收记录](docs/STATUS.md) · [English](README.en.md)
+
+## 本机默认账号与密码
+
+| 用途 | 用户名 | 默认密码 | 覆盖配置 |
+| --- | --- | --- | --- |
+| [FindingHub 平台](http://127.0.0.1:18766) | `admin` | `FindingHub_2026!` | `ADMIN_PASSWORD` |
+| PostgreSQL 数据库 | `postgres` | `HubDB_2026!` | `POSTGRES_PASSWORD` |
+
+数据库名为 `postgres`，Compose 内部地址为 `db:5432`，默认不向宿主机开放。已修改时以本机 `.env` 或部署环境为准。**默认值仅供本机开发，团队使用前请更换两项密码。** Agent 只需要个人平台账号。
+
+## 一键接入
+
+**只需配置一次。** 客户端每次启动加载同一份配置，新会话就能直接使用 FindingHub。无需重复粘贴提示词，也无需手动填写环境变量。
+
+1. 用个人账号登录平台，在 **设置 → Agent 接入** 选择 DSH、Codex 或 Claude Code。输入一次平台密码，点击 **一键生成 MCP 配置**。
+2. **DSH** 用户点击「保存到客户端目录」，在 Windows 文件选择框输入 `%USERPROFILE%\.dsh` 并进入该目录，保留文件名 `cordis.patch.yml`。macOS 和 Linux 使用 `~/.dsh`。设置过 `DSH_HOME` 时用该目录。只想对 Web 生效时，改放在其 `profiles/web` 子目录。
+3. 如果浏览器不支持直接保存，可下载 `findinghub.cordis.yml`，改名为 `cordis.patch.yml` 后放在上面的目录。已有文件时**保留原内容**，将生成的 YAML 列表项合并进去，同名服务只留一份。重启 DSH，打开新会话即可。
+4. 第一次可以问「检查 FindingHub 连接，告诉我当前账号和默认项目」。想长期使用同一项目，在平台切换项目，打开「设置 → 设为默认项目」。
+
+只想先试一次，可在下载目录运行 `dsh web --patch ./findinghub.cordis.yml`。此参数仅对本次启动生效。详见 [DSH 的配置加载说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.zh.md)。
+
+**Codex** 将生成的配置节合并到 `~/.codex/config.toml`。**Claude Code** 可用 `claude --mcp-config ./findinghub.mcp.json` 加载下载文件，跨次启动时仍要加载该文件。已有同名配置时只更新对应条目。
+
+配置包含可还原的个人账号密码，仅保存在自己可访问的本地目录。不要发送给 Agent、粘贴到聊天、提交到 Git 或共享文件。修改密码后重新生成。远程客户端请用可访问的 HTTPS 地址打开平台后生成配置，本机地址只适合在同一台机器上连接。
 
 ## Agent 接入提示词
 
-把下面整段复制给要接入的 Agent。本机部署可直接沿用地址，团队部署请先替换为自己的 HTTPS 地址。账号密码放在客户端的私密配置中，提示词里无需填写。
+已配置的客户端无需重复输入。首次需要 Agent 协助安装时，可以复制下面这段，文件内容留在本机。
 
 ```text
-请帮我把当前 Agent 客户端连接到 FindingHub，并实际验证连接。本次只做接入。
-
-服务名为 findinghub，使用 MCP Streamable HTTP。
-本机端点为 http://127.0.0.1:18766/mcp。若我指定了团队地址，使用该 HTTPS 地址下的 /mcp。
-先检查当前客户端已有的 MCP 配置，复用可用连接。需要修改时只调整 findinghub，保留其他服务。
-如果你在容器或远程机器上运行，请先确认地址指向我指定的实例，不要猜测主机。
-
-使用我的个人账号，通过客户端密钥管理或本机环境变量读取
-FINDINGHUB_USERNAME 和 FINDINGHUB_PASSWORD。用 HTTP Basic 认证，
-让客户端在运行时设置 Authorization 为 Basic 加一个空格和 Base64(UTF-8(账号:密码))。
-同时设置 X-Client 为当前客户端名称，例如 Codex 或 DSH。
-不要把密码、编码后的认证头或 Cookie 打印出来、写入仓库或放进对话。
-如果缺少凭据或客户端无法安全注入请求头，告诉我具体要在哪个私密设置中填什么，
-不要要求我在聊天中粘贴密码，不要改用内置管理员账号。
-
-重新加载连接，完成 MCP 初始化和工具发现，实际调用 get_context 和 list_projects。
-核对登录账号，将 default_project_id 与项目列表匹配，确认默认项目名称、ID 和归档状态。
-后续优先使用我明确指定的项目，否则采用该默认项目。没有可用默认项目时先问我。
-本次不要新建或修改项目、上传材料、修改权限，也不要启用管理 MCP。
-最后报告连接是否成功、客户端名称、当前账号、可见项目数量和默认项目。
-如果失败，说明卡在网络、认证、工具发现还是项目访问，并给出下一步。
+请检查当前客户端是否已连接 FindingHub。若已有连接，直接验证。
+若尚未配置，请使用我从平台下载的 FindingHub 配置文件，
+只将 findinghub 这一项合并到当前客户端的个人配置，保留其他服务。
+不要把文件内容、认证头或密码输出到聊天和日志。缺少文件时只问我保存路径。
+加载后调用 get_context 和 list_projects，告诉我登录账号和默认项目。
+本次只验证连接，不创建项目、不写入业务数据。需要重启时说明如何重启。
 ```
 
 ## 为什么是 [**FindingHub**](https://github.com/kksty/FindingHub)？

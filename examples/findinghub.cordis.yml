@@ -1,9 +1,10 @@
-- id: mcp-findinghub
-  name: '@deepseek-ai/dsh-mcp-client'
-  config:
-    serverName: findinghub
-    transport: streamable-http
-    url: https://hub.example.org/mcp
-    headers:
-      X-Client: DSH
-      Authorization: !!js '"Basic " + Buffer.from(process.env.FINDINGHUB_USERNAME + ":" + process.env.FINDINGHUB_PASSWORD).toString("base64")'
+- insert:
+    - id: mcp-findinghub
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: findinghub
+        transport: streamable-http
+        url: https://hub.example.org/mcp
+        headers:
+          X-Client: DSH
+          Authorization: !!js '"Basic " + Buffer.from(process.env.FINDINGHUB_USERNAME + ":" + process.env.FINDINGHUB_PASSWORD).toString("base64")'

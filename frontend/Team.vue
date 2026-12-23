@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import McpSetup from "./McpSetup.vue";
 import BackupSettings from "./BackupSettings.vue";
 import { ElMessage } from "element-plus";
 import { UserPlus, KeyRound, ShieldCheck, UsersRound } from "lucide-vue-next";
@@ -134,6 +135,9 @@ function toggle(u: any) {
           >
         </div>
       </el-tab-pane>
+      <el-tab-pane name="mcp" label="Agent 接入"
+        ><McpSetup v-if="tab === 'mcp'" :me="me"
+      /></el-tab-pane>
       <el-tab-pane v-if="me.admin" label="用户管理" name="accounts">
         <div class="bar">
           <ShieldCheck />

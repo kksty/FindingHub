@@ -1077,3 +1077,92 @@ def test_default_archive(hub):
         json=dict(project_id=p["id"], expected_version=1, idempotency_key=uid()),
     ).is_success
     assert request("findings", "get_context")["default_project_id"] is None
+
+
+def test_mcp_config_download(hub, tmp_path):
+    import base64, json, tomllib
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            channel="chrome"
+            if sys.platform == "win32" or shutil.which("google-chrome")
+            else None
+        )
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        page.goto(url)
+        page.get_by_placeholder("账号", exact=True).fill("admin")
+        page.get_by_placeholder("平台密码", exact=True).fill(test_password)
+        page.get_by_role("button", name="登录", exact=True).click()
+        page.locator("nav button").last.click()
+        page.get_by_role("tab", name="Agent 接入").click()
+        field = page.get_by_placeholder("再次输入平台密码")
+        generate = page.get_by_role("button", name="一键生成 MCP 配置")
+        field.fill("wrong")
+        generate.click()
+        page.get_by_text("账号验证失败，请检查平台密码").wait_for()
+        assert not page.get_by_text("下载配置文件").count()
+        for client in ("DSH", "Codex", "Claude Code"):
+            if client != "DSH":
+                page.locator(".setup .el-select").click()
+                page.locator(".el-select-dropdown__item").filter(
+                    has_text=client
+                ).last.click()
+            field.fill(test_password)
+            generate.click()
+            with page.expect_download() as event:
+                page.get_by_role("button", name="下载配置文件").click()
+            download = event.value
+            path = tmp_path / download.suggested_filename
+            download.save_as(path)
+            raw = path.read_text(encoding="utf8")
+            assert test_password not in raw and not field.input_value()
+            if client == "DSH":
+                assert raw.startswith("- insert:") and url + "/mcp" in raw
+                headers = {
+                    "Authorization": json.loads(raw.split("Authorization: ")[1]),
+                    "X-Client": "DSH",
+                }
+                cli = shutil.which("dsh") or str(
+                    Path(os.getenv("APPDATA", "")) / "npm" / "dsh.cmd"
+                )
+                if Path(cli).is_file():
+                    home = tmp_path / "isolated"
+                    home.mkdir()
+                    (home / "cordis.patch.yml").write_text(raw, encoding="utf8")
+                    output = subprocess.run(
+                        [cli, "web", "--dump-config"],
+                        env={**os.environ, "DSH_HOME": str(home)},
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    assert output.returncode == 0 and b"mcp-findinghub" in output.stdout
+            elif client == "Codex":
+                cfg = tomllib.loads(raw)["mcp_servers"]["findinghub"]
+                assert cfg["url"] == url + "/mcp"
+                headers = cfg["http_headers"]
+            else:
+                cfg = json.loads(raw)["mcpServers"]["findinghub"]
+                assert cfg["url"] == url + "/mcp" and cfg["type"] == "http"
+                headers = cfg["headers"]
+            assert headers["X-Client"] == client
+            assert (
+                base64.b64decode(headers["Authorization"].split()[1]).decode()
+                == "admin:" + test_password
+            )
+
+            async def verify_connection():
+                async with (
+                    httpx.AsyncClient(headers=headers, trust_env=False) as http,
+                    streamable_http_client(url + "/mcp", http_client=http) as (r, w, _),
+                    ClientSession(r, w) as session,
+                ):
+                    await session.initialize()
+                    result = await session.call_tool("get_context", {})
+                    assert result.structuredContent["user"] == "admin"
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(asyncio.run, verify_connection()).result(timeout=30)
+        browser.close()

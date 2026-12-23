@@ -11,3 +11,11 @@ dist/
 playwright-report/
 *.dump
 backup/
+
+# Locally generated MCP connection files may contain account credentials
+cordis.patch.yml
+findinghub.cordis.yml
+!examples/findinghub.cordis.yml
+findinghub.toml
+findinghub.mcp.json
+.mcp.json
