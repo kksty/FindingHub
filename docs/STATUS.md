@@ -16,7 +16,7 @@
 | T10 | test_story | 本地写作进程失败保留计划，写出虚构报告后登记已写并依次推进，只有确认交付计入交付 |
 | T11 | test_story | 编辑原文后按旧批次导出固定版本 |
 | T12 | test_story、test_accounts、test_admin_login | 非成员、移除成员、成员统一读写、禁用、改密、撤销凭证 |
-| T13 | test_browser、test_story | 原始脚本按纯文本呈现，拒绝越界路径。平台不解析执行原文命令 |
+| T13 | test_browser、test_story | 非本机 HTTP 页面上传附件、原始脚本按纯文本呈现，拒绝越界路径。平台不解析执行原文命令 |
 | T14 | test_browser、test_web_team | REST 建记录、MCP 修改、Web 查询，独立浏览器间共享项目 |
 | T15 | verify.py | pg_dump 与 pg_restore 到第二个数据库，检查项目、账号、个人视图、7 个文件摘要、批次修订引用及过期导出任务恢复 |
 | T16 | tests/clients/bridge.mjs | DSH 0.3.0-rc.4 的实际 Cordis、工具注册和 MCP 插件在两个独立上下文写入、搜索、取回，选一条回写已写状态并核对其他条目不变，切换至 JS SDK 1.32.3 读取 |
@@ -29,7 +29,7 @@
 | T23 | test_control_agent、test_admin_login | 无网页登录、建账号、建项目、批量登记与按条回写，本地 stdio 的 7 个管理工具发现、项目成员版本检查、会话注销、权限隔离 |
 | T24 | test_imports、test_import_targeted_retry_and_provenance、test_default_archive、test_web_team | 预览、批内重复、缺件、断点、幂等重放、失败修正、默认项目、检索更新和操作来源 |
 | T25 | test_accounts、test_web_team、verify.py | 管理员授权与撤销、备份计划、定期与手动备份轮换、恢复压缩包并验证原件 |
-| T26 | test_mcp_config_download | 浏览器下载 DSH、Codex 与 Claude Code 配置，检查错误密码、配置字段和 MCP 身份。安装了 DSH CLI 时另用隔离的 DSH_HOME 验证配置加载。 |
+| T26 | test_mcp_config_download | 通过测试域名的 HTTP 页面下载项目级 Skill 与 DSH、Codex、Claude Code 配置，检查错误密码、配置字段和 MCP 身份。安装了 DSH CLI 时另用隔离的 DSH_HOME 验证配置加载。 |
 | T27 | test_workspace_skill | 个人 Skill 包排除凭据，登录、默认台账和显式切换、证据检查、原件上传下载、导出、注销。安装 Windows npm 版 DSH 时额外验证独立代码和报告目录的 Skill 发现范围。 |
 | T28 | test_optional_evidence_and_batch_versions | 仅标题与纯文字、批次版本差异、并发换版拦截、无附件交付及分阶段统计 |
 | T29 | test_pool_handoff、test_stale_claim_scope、test_browser、test_web_team、test_workspace_skill | 待领取、部分写完、超时提醒、改派与回收、旧计划移出、网页版和 Skill 直接登记报告 |

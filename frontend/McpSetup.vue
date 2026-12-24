@@ -7,10 +7,6 @@ const client = ref("DSH"),
   message = ref(""),
   error = ref("");
 const endpoint = location.origin + "/mcp";
-const allowed =
-  window.isSecureContext &&
-  (location.protocol === "https:" ||
-    ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname));
 const filename = computed(() =>
   client.value === "DSH"
     ? "cordis.patch.yml"
@@ -18,6 +14,7 @@ const filename = computed(() =>
       ? "config.toml"
       : "findinghub.mcp.json",
 );
+const canCopy = !!navigator.clipboard?.writeText;
 const canSave = typeof (window as any).showSaveFilePicker === "function";
 const ready = ref(false);
 let config = "",
@@ -68,7 +65,7 @@ function format(auth: string) {
 }
 async function generate() {
   reset();
-  if (!allowed || !password.value || busy.value) return;
+  if (!password.value || busy.value) return;
   busy.value = true;
   const user = props.me.user;
   try {
@@ -191,93 +188,88 @@ async function copy() {
     <p>
       当前账号 <b>{{ me.user }}</b>　·　{{ endpoint }}
     </p>
+    <div class="bar">
+      <el-select
+        v-model="client"
+        aria-label="MCP 客户端"
+        @change="reset"
+        :disabled="busy"
+        ><el-option
+          v-for="c in ['DSH', 'Codex', 'Claude Code']"
+          :key="c"
+          :label="c"
+          :value="c"
+      /></el-select>
+      <el-input
+        type="password"
+        v-model="password"
+        placeholder="再次输入平台密码"
+        autocomplete="off"
+        :disabled="busy"
+        @input="reset"
+        @keyup.enter="generate"
+      />
+      <el-button
+        type="primary"
+        :loading="busy"
+        :disabled="!password"
+        @click="generate"
+        >一键生成 MCP 配置</el-button
+      >
+    </div>
     <el-alert
-      v-if="!allowed"
-      type="error"
-      title="请使用 HTTPS 或在本机通过 localhost 打开平台，再生成配置。"
+      type="warning"
+      :closable="false"
+      title="配置含可还原的账号密码。仅保存在自己的设备上，勿发到聊天、共享目录或代码仓库。建议使用普通账号。"
     />
-    <template v-else>
-      <div class="bar">
-        <el-select
-          v-model="client"
-          aria-label="MCP 客户端"
-          @change="reset"
-          :disabled="busy"
-          ><el-option
-            v-for="c in ['DSH', 'Codex', 'Claude Code']"
-            :key="c"
-            :label="c"
-            :value="c"
-        /></el-select>
-        <el-input
-          type="password"
-          v-model="password"
-          placeholder="再次输入平台密码"
-          autocomplete="off"
-          :disabled="busy"
-          @input="reset"
-          @keyup.enter="generate"
-        />
-        <el-button
-          type="primary"
-          :loading="busy"
-          :disabled="!password"
-          @click="generate"
-          >一键生成 MCP 配置</el-button
-        >
-      </div>
-      <el-alert
-        type="warning"
-        :closable="false"
-        title="配置含可还原的账号密码。仅保存在自己的设备上，勿发到聊天、共享目录或代码仓库。建议使用普通账号。"
-      />
-      <el-alert v-if="error" type="error" :title="error" :closable="false" />
-      <el-alert
-        v-if="message"
-        type="success"
-        :title="message"
-        :closable="false"
-      />
-      <div v-if="ready" class="bar">
-        <el-button v-if="canSave" type="primary" :disabled="busy" @click="save"
-          >保存到客户端目录</el-button
-        >
-        <el-button @click="download" :disabled="busy">下载配置文件</el-button>
-        <el-button @click="copy" :disabled="busy">复制配置</el-button>
-        <el-button link @click="reset" :disabled="busy">清除本页配置</el-button>
-      </div>
-      <h3>{{ client }} · 首次配置</h3>
-      <template v-if="client === 'DSH'">
-        <p>
-          在运行 DSH 的电脑上，选择「保存到客户端目录」，定位到
-          <code>%USERPROFILE%\.dsh</code>（macOS / Linux 为
-          <code>~/.dsh</code>），保留文件名
-          <code>cordis.patch.yml</code>。自定义了 DSH_HOME 时使用该目录。
-        </p>
-        <p>
-          也可下载后改名并放到上述位置。已有其他配置时，把复制的内容合并进原
-          YAML 列表，避免重复添加 findinghub。只想临时试用，可在下载目录运行
-          <code>dsh web --patch ./findinghub.cordis.yml</code>。
-        </p>
-      </template>
-      <p v-else-if="client === 'Codex'">
-        将配置合并到 <code>~/.codex/config.toml</code>，已有 findinghub
-        时替换对应配置节，保留其他设置。
-      </p>
-      <p v-else>
-        下载后放到个人私有目录。启动时使用
-        <code>claude --mcp-config ./findinghub.mcp.json</code>，或将其中的
-        findinghub 合并到已有 MCP 配置。
+    <el-alert v-if="error" type="error" :title="error" :closable="false" />
+    <el-alert
+      v-if="message"
+      type="success"
+      :title="message"
+      :closable="false"
+    />
+    <div v-if="ready" class="bar">
+      <el-button v-if="canSave" type="primary" :disabled="busy" @click="save"
+        >保存到客户端目录</el-button
+      >
+      <el-button @click="download" :disabled="busy">下载配置文件</el-button>
+      <el-button v-if="canCopy" @click="copy" :disabled="busy"
+        >复制配置</el-button
+      >
+      <el-button link @click="reset" :disabled="busy">清除本页配置</el-button>
+    </div>
+    <h3>{{ client }} · 首次配置</h3>
+    <template v-if="client === 'DSH'">
+      <p>
+        在运行 DSH 的电脑上，<span v-if="canSave"
+          >可直接保存到客户端目录，也可</span
+        >下载配置文件并改名为 <code>cordis.patch.yml</code>，放到
+        <code>%USERPROFILE%\.dsh</code>（macOS / Linux 为
+        <code>~/.dsh</code>）。自定义了 DSH_HOME 时使用该目录。
       </p>
       <p>
-        保存后重启客户端。首次可问「检查 FindingHub
-        连接，告诉我当前账号和默认项目」。客户端持续加载配置时，新会话不用重复接入提示词。修改密码后请重新生成。
+        已有其他配置时，把新内容合并进原 YAML 列表，避免重复添加
+        findinghub。只想临时试用，可在下载目录运行
+        <code>dsh web --patch ./findinghub.cordis.yml</code>。
       </p>
-      <small
-        >端点来自当前网页地址。若客户端运行在其他机器上，请先用该机器可访问的
-        HTTPS 地址打开平台。</small
-      >
     </template>
+    <p v-else-if="client === 'Codex'">
+      将配置合并到 <code>~/.codex/config.toml</code>，已有 findinghub
+      时替换对应配置节，保留其他设置。
+    </p>
+    <p v-else>
+      下载后放到个人私有目录。启动时使用
+      <code>claude --mcp-config ./findinghub.mcp.json</code>，或将其中的
+      findinghub 合并到已有 MCP 配置。
+    </p>
+    <p>
+      保存后重启客户端。首次可问「检查 FindingHub
+      连接，告诉我当前账号和默认项目」。客户端持续加载配置时，新会话不用重复接入提示词。修改密码后请重新生成。
+    </p>
+    <small
+      >端点来自当前网页地址。若客户端运行在其他机器上，请用该机器能访问的地址打开平台。</small
+    >
   </div>
 </template>
 <style scoped>

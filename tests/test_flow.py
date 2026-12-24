@@ -294,14 +294,17 @@ def test_browser(hub, tmp_path):
     )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
+            args=["--host-resolver-rules=MAP hub.test 127.0.0.1", "--no-proxy-server"],
             channel="chrome"
             if sys.platform == "win32" or shutil.which("google-chrome")
-            else None
+            else None,
         )
         page = browser.new_page()
         page.set_default_timeout(4000)
         page.on("pageerror", lambda e: print(e))
-        page.goto(url)
+        http_url = url.replace("127.0.0.1", "hub.test")
+        page.goto(http_url)
+        assert not page.evaluate("window.isSecureContext")
         page.get_by_placeholder("账号", exact=True).fill("admin")
         page.get_by_placeholder("平台密码").fill(test_password)
         page.get_by_role("button", name="登录", exact=True).click()
@@ -1145,21 +1148,38 @@ def test_mcp_config_download(hub, tmp_path):
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
+            args=["--host-resolver-rules=MAP hub.test 127.0.0.1", "--no-proxy-server"],
             channel="chrome"
             if sys.platform == "win32" or shutil.which("google-chrome")
-            else None
+            else None,
         )
         page = browser.new_page()
         page.set_default_timeout(6000)
-        page.goto(url)
+        http_url = url.replace("127.0.0.1", "hub.test")
+        page.goto(http_url)
+        assert not page.evaluate("window.isSecureContext")
         page.get_by_placeholder("账号", exact=True).fill("admin")
         page.get_by_placeholder("平台密码", exact=True).fill(test_password)
         page.get_by_role("button", name="登录", exact=True).click()
         page.locator("nav button").last.click()
         page.get_by_role("tab", name="Agent 接入").click()
+        page.locator(".skill code").first.wait_for()
+        assert (
+            page.locator(".skill code").first.evaluate(
+                "e=>parseFloat(getComputedStyle(e).paddingTop)"
+            )
+            <= 3
+        )
+        assert page.locator(".skill pre").first.evaluate(
+            "e=>e.scrollWidth <= e.clientWidth"
+        )
         with page.expect_download() as bundle:
             page.get_by_role("button", name="下载项目级 Skill").click()
         with zipfile.ZipFile(bundle.value.path()) as z:
+            assert (
+                json.loads(z.read(".agents/skills/findinghub/config.json"))["origin"]
+                == http_url
+            )
             skill = z.read(".agents/skills/findinghub/SKILL.md").decode()
             assert "批次对话与提醒" in skill and "confirm=true" in skill
         page.get_by_role("button", name="MCP 配置", exact=True).click()
@@ -1168,7 +1188,7 @@ def test_mcp_config_download(hub, tmp_path):
         field.fill("wrong")
         generate.click()
         page.get_by_text("账号验证失败，请检查平台密码").wait_for()
-        assert not page.get_by_text("下载配置文件").count()
+        assert not page.get_by_role("button", name="下载配置文件", exact=True).count()
         for client in ("DSH", "Codex", "Claude Code"):
             if client != "DSH":
                 page.locator(".setup .el-select").click()
@@ -1185,7 +1205,7 @@ def test_mcp_config_download(hub, tmp_path):
             raw = path.read_text(encoding="utf8")
             assert test_password not in raw and not field.input_value()
             if client == "DSH":
-                assert raw.startswith("- insert:") and url + "/mcp" in raw
+                assert raw.startswith("- insert:") and http_url + "/mcp" in raw
                 headers = {
                     "Authorization": json.loads(raw.split("Authorization: ")[1]),
                     "X-Client": "DSH",
@@ -1206,11 +1226,11 @@ def test_mcp_config_download(hub, tmp_path):
                     assert output.returncode == 0 and b"mcp-findinghub" in output.stdout
             elif client == "Codex":
                 cfg = tomllib.loads(raw)["mcp_servers"]["findinghub"]
-                assert cfg["url"] == url + "/mcp"
+                assert cfg["url"] == http_url + "/mcp"
                 headers = cfg["http_headers"]
             else:
                 cfg = json.loads(raw)["mcpServers"]["findinghub"]
-                assert cfg["url"] == url + "/mcp" and cfg["type"] == "http"
+                assert cfg["url"] == http_url + "/mcp" and cfg["type"] == "http"
                 headers = cfg["headers"]
             assert headers["X-Client"] == client
             assert (
@@ -1221,6 +1241,7 @@ def test_mcp_config_download(hub, tmp_path):
             async def verify_connection():
                 async with (
                     httpx.AsyncClient(headers=headers, trust_env=False) as http,
+                    # Only Chrome maps hub.test. Exercise the generated credentials on the same local server.
                     streamable_http_client(url + "/mcp", http_client=http) as (r, w, _),
                     ClientSession(r, w) as session,
                 ):
@@ -1317,6 +1338,26 @@ def test_workspace_skill(hub, tmp_path):
         assert bool(proc.returncode) == fail, proc.stderr
         return proc.stderr if fail else json.loads(proc.stdout)
 
+    config = directory / "config.json"
+    original = config.read_bytes()
+    try:
+        config.write_text(
+            json.dumps(dict(user=users[1], origin="http://hub.test:18765")),
+            encoding="utf8",
+        )
+        assert "record_written_report" in run("tools")
+        for origin in [
+            "file://hub.test",
+            "http://user@hub.test",
+            "http://hub.test/path",
+            "http://hub.test:65536",
+        ]:
+            config.write_text(
+                json.dumps(dict(user=users[1], origin=origin)), encoding="utf8"
+            )
+            run("tools", fail=True)
+    finally:
+        config.write_bytes(original)
     run("status", fail=True)
     run("login")
     run("status", cwd=code, fail=True)

@@ -25,7 +25,7 @@
 
 如需跨工作区使用 MCP，可用[网页一键生成配置](README.md#可选的-mcp-接入)，保存后由客户端自动加载。以下是手动配置方式。
 
-业务 MCP 使用 Streamable HTTP，地址为 `http://127.0.0.1:18766/mcp`。客户端通过 HTTP Basic 提交 UTF-8 账号密码，填写 X-Client 区分客户端。Base64 不提供加密，远程必须用 HTTPS，禁止记录请求头、正文和传输 URL。[Cordis 示例](examples/findinghub.cordis.yml) 使用 FINDINGHUB_USERNAME 和 FINDINGHUB_PASSWORD。管理操作见[本地管理 MCP](docs/CONTROL.md)。
+业务 MCP 使用 Streamable HTTP，地址为 `http://127.0.0.1:18766/mcp`。客户端通过 HTTP Basic 提交 UTF-8 账号密码，填写 X-Client 区分客户端。Base64 不提供加密，支持 HTTP 和 HTTPS，远程推荐 HTTPS，HTTP 仅用于可信网络，禁止记录请求头、正文和传输 URL。[Cordis 示例](examples/findinghub.cordis.yml) 使用 FINDINGHUB_USERNAME 和 FINDINGHUB_PASSWORD。管理操作见[本地管理 MCP](docs/CONTROL.md)。
 
 在「设置 → 设为默认项目」保存个人偏好。Agent 可以创建项目，长期使用时先取 get_context.default_project_id，后续业务请求仍需传 project_id。写报告前用 check_evidence 检查固定批次或选中的漏洞。
 

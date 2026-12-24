@@ -196,6 +196,22 @@ const group = (n: string) =>
         : n.includes("project")
           ? "projects"
           : "findings";
+function requestKey() {
+  return (
+    crypto.randomUUID?.() ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("")
+  );
+}
+async function fileDigest(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // Web Crypto digest is unavailable on non-loopback HTTP origins.
+  const digest = crypto.subtle
+    ? new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+    : (await import("@noble/hashes/sha2.js")).sha256(bytes);
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 async function api(n: string, a: any = {}, write = false) {
   const control = n.startsWith("control/");
   const body = {
@@ -204,7 +220,7 @@ async function api(n: string, a: any = {}, write = false) {
       ? { project_id: pid.value }
       : {}),
     ...a,
-    ...(write ? { idempotency_key: crypto.randomUUID() } : {}),
+    ...(write ? { idempotency_key: requestKey() } : {}),
   };
   const res = await fetch("/api/v1/" + (control ? n : group(n) + "/" + n), {
     method: "POST",
@@ -549,13 +565,7 @@ async function uploadDraft() {
       continue;
     }
     const file = item.file;
-    const sha256 = Array.from(
-      new Uint8Array(
-        await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
-      ),
-    )
-      .map((x) => x.toString(16).padStart(2, "0"))
-      .join("");
+    const sha256 = await fileDigest(file);
     const up = await api(
       "prepare_upload",
       { path: item.path, size: file.size, media_type: file.type, sha256 },

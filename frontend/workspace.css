@@ -530,8 +530,15 @@ strong {
 .el-drawer__body {
   padding: 22px;
 }
-pre,
 code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f6f7fb;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  box-decoration-break: clone;
+}
+pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.75;

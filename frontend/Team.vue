@@ -16,6 +16,7 @@ const props = defineProps<{
   settings: Function;
   logout: Function;
 }>();
+const plainHttp = location.protocol === "http:" && !window.isSecureContext;
 const mode = ref("skill");
 const tab = ref("agent");
 const lead = computed(() => props.me.admin);
@@ -88,6 +89,11 @@ function toggle(u: any) {
               >MCP 配置</el-button
             >
           </div>
+          <p v-if="plainHttp" class="transport-note">
+            当前使用
+            HTTP，账号和资料会以未加密方式传输。请在可信网络中使用，建议启用
+            HTTPS。
+          </p>
           <SkillSetup v-if="mode === 'skill'" :me="me" />
           <McpSetup v-else :me="me" />
         </template>
@@ -239,3 +245,12 @@ function toggle(u: any) {
     </form>
   </el-dialog>
 </template>
+
+<style scoped>
+.transport-note {
+  font-size: 13px;
+  color: #91500d;
+  line-height: 1.6;
+  margin: 0 0 8px;
+}
+</style>

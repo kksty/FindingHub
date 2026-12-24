@@ -603,7 +603,7 @@ def download_skill(req: Request):
 
     with Session(engine) as s, s.begin():
         u, _ = auth(s, key(req))
-        # Preserve the HTTPS origin visible to the browser behind a TLS proxy.
+        # Use the browser-facing origin, including when a proxy terminates TLS.
         from urllib.parse import urlsplit
 
         origin = req.headers.get("origin", str(req.base_url).rstrip("/"))
@@ -613,13 +613,10 @@ def download_skill(req: Request):
                 base.netloc == req.headers.get("host")
                 and base.username is None
                 and origin == f"{base.scheme}://{base.netloc}"
-                and (
-                    base.scheme == "https"
-                    or (
-                        base.scheme == "http"
-                        and base.hostname in ("127.0.0.1", "localhost", "::1")
-                    )
-                ),
+                and base.hostname
+                and base.scheme in ("http", "https")
+                and (base.port is None or base.port > 0)
+                and not any(c.isspace() or c in "\\%" for c in base.netloc),
                 "invalid_origin",
                 400,
             )

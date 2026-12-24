@@ -177,14 +177,11 @@ def main(argv):
         and not parts.query
         and not parts.fragment
         and parts.username is None
-        and (
-            parts.scheme == "https"
-            or (
-                parts.scheme == "http"
-                and parts.hostname in ("localhost", "127.0.0.1", "::1")
-            )
-        ),
-        "请通过 HTTPS 或本机地址重新下载 Skill",
+        and parts.scheme in ("http", "https")
+        and (parts.port is None or parts.port > 0)
+        and ORIGIN == f"{parts.scheme}://{parts.netloc}"
+        and not any(c.isspace() or c in "\\%" for c in parts.netloc),
+        "平台地址无效，请从平台重新下载 Skill",
     )
     if not argv or argv[0] == "help":
         return "login | logout | status | tools | describe NAME | call NAME [JSON_FILE] | [--project ID] fetch EXPORT_ID FILE | download ATTACHMENT_ID FILE | upload FILE RELATIVE_PATH"

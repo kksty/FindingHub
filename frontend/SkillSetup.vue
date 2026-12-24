@@ -4,10 +4,6 @@ defineProps<{ me: any }>();
 const busy = ref(false),
   error = ref(""),
   done = ref(false);
-const local =
-  window.isSecureContext &&
-  (location.protocol === "https:" ||
-    ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname));
 async function download() {
   busy.value = true;
   error.value = "";
@@ -42,19 +38,10 @@ async function download() {
       项目。网页当前选中的项目不会限制这份 Skill。
     </p>
     <div class="bar">
-      <el-button
-        type="primary"
-        :disabled="!local"
-        :loading="busy"
-        @click="download"
+      <el-button type="primary" :loading="busy" @click="download"
         >下载项目级 Skill</el-button
       ><small>DSH / Codex · Python 3.10+ · 无需 MCP</small>
     </div>
-    <el-alert
-      v-if="!local"
-      type="warning"
-      title="请通过 HTTPS 或本机地址打开平台。"
-    />
     <el-alert v-if="error" type="error" :title="error" />
     <el-alert
       v-if="done"
@@ -64,12 +51,12 @@ async function download() {
     <h3>首次安装</h3>
     <ol>
       <li>
-        将安装包直接解压到报告项目根目录，例如 <code>D:\报告</code>。检查存在
-        <code>D:\报告\.agents\skills\findinghub\SKILL.md</code
-        >。代码项目保持原样。
+        将安装包解压到报告项目根目录，例如
+        <code>D:\报告</code>。解压后应能找到这个文件。
+        <pre>D:\报告\.agents\skills\findinghub\SKILL.md</pre>
       </li>
       <li>
-        在报告目录打开终端，执行下方命令，核对平台地址后自行输入平台密码。压缩包内只含地址、账号和工具文件。
+        在报告目录打开终端，运行以下命令。核对平台地址和账号后，在终端输入密码。
         <pre>python .agents/skills/findinghub/scripts/hub.py login</pre>
       </li>
       <li>
@@ -78,10 +65,9 @@ async function download() {
       </li>
     </ol>
     <h3>新会话第一句话</h3>
-    <pre>Hub 帮助</pre>
     <p>
-      Agent
-      会介绍团队工作流，并给出可以直接照着说的例子。查看帮助无需登录。已经知道要做什么，也可以跳过帮助，直接说任务。
+      输入
+      <code>Hub 帮助</code> 查看工作流和对话示例，无需登录。也可以直接说任务。
     </p>
     <ul>
       <li>先看看　「列出我能访问的 Hub 项目，先别改动。」</li>
@@ -103,10 +89,13 @@ async function download() {
 <style scoped>
 .skill {
   max-width: 790px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   padding: 8px 0 24px;
   line-height: 1.7;
 }
 .skill p,
+.skill ul,
 .skill ol,
 .skill .bar {
   margin: 0;
@@ -120,12 +109,17 @@ async function download() {
 }
 .skill code,
 .skill pre {
+  font:
+    13px/1.6 Consolas,
+    "Microsoft YaHei",
+    monospace;
   color: #22507c;
   background: #eef4fa;
   overflow-wrap: anywhere;
 }
 .skill pre {
-  padding: 12px;
+  margin: 7px 0 0;
+  padding: 10px 14px;
   border-radius: 6px;
   white-space: pre-wrap;
   user-select: all;
