@@ -1,6 +1,23 @@
 <script setup lang="ts">
 import { ref } from "vue";
-defineProps<{ me: any }>();
+import { ElMessage } from "element-plus";
+const props = defineProps<{ me: any; control: Function }>();
+const revoking = ref(false);
+async function revokeSkills() {
+  if (
+    !window.confirm(
+      "撤销当前账号在所有设备上的长期 Skill 登录？所有报告工作区都需重新登录，网页会话不受影响。",
+    )
+  )
+    return;
+  revoking.value = true;
+  try {
+    await props.control("revoke_skills", {});
+    ElMessage.success("已撤销当前账号的全部长期 Skill 登录");
+  } finally {
+    revoking.value = false;
+  }
+}
 const busy = ref(false),
   error = ref(""),
   done = ref(false);
@@ -48,6 +65,10 @@ async function download() {
       type="success"
       title="已生成安装包，请将 .agents 目录解压到报告工作区根目录。"
     />
+    <el-alert type="info" :closable="false" title="登录一次，长期有效">
+      新会话可直接使用。请在本机终端输入密码，无需把密码发给
+      Agent。旧版升级后需重新登录一次。
+    </el-alert>
     <h3>首次安装</h3>
     <ol>
       <li>
@@ -74,11 +95,17 @@ async function download() {
       <li>开始写　「从 Hub 商城领取 5 条，用我的模板写报告，写完登记。」</li>
       <li>接着写　「继续写我在 Hub 商城领了还没写的条目，别再领新的。」</li>
     </ul>
+    <h3>管理长期登录</h3>
     <p>
-      Windows 使用当前用户的系统加密保存登录信息，其他系统使用 12
-      小时会话。改密或失效后重新登录，运行同一命令并将 login 换成 logout
-      可清除本机登录。
+      本机保存专用凭据，改密、停用账号或撤销后失效。只退出当前工作区，请在该目录运行
     </p>
+    <pre>python .agents/skills/findinghub/scripts/hub.py logout</pre>
+    <div class="bar">
+      <el-button type="danger" plain :loading="revoking" @click="revokeSkills"
+        >撤销全部 Skill 登录</el-button
+      >
+      <small>适用于设备丢失或更换电脑。仅影响当前账号的长期 Skill 凭据。</small>
+    </div>
     <small
       >DSH 按最近的 Git 仓库根目录发现 Skill。没有 Git
       仓库时请直接打开报告目录。代码与报告共用一个仓库时请先拆成独立工作区。已配置全局

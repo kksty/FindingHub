@@ -1,5 +1,20 @@
 <script setup lang="ts">
-import { defineAsyncComponent } from "vue";
+import ProjectZone from "./ProjectZone.vue";
+import { defineAsyncComponent, shallowRef, nextTick } from "vue";
+import FindingList from "./FindingList.vue";
+import PoolGuide from "./PoolGuide.vue";
+import {
+  CheckCheck,
+  ClipboardList,
+  Download,
+  Archive,
+  RotateCcw,
+  X,
+  FilePlus2,
+  ListChecks,
+  History as HistoryIcon,
+  Upload,
+} from "@lucide/vue";
 const History = defineAsyncComponent(() => import("./History.vue"));
 const Team = defineAsyncComponent(() => import("./Team.vue"));
 import {
@@ -24,8 +39,15 @@ import {
 import { ref, onMounted, computed } from "vue";
 import { ElMessage } from "element-plus";
 import { Search, Plus } from "@element-plus/icons-vue";
-const pages = ["我的工作", "漏洞池", "疑似重复", "报告记录", "设置"],
-  icons = [LayoutDashboard, ShieldAlert, GitCompare, NotebookTabs, Settings2];
+const pages = [
+    "我的工作",
+    "漏洞池",
+    "疑似重复",
+    "报告记录",
+    "平台设置",
+    "项目设置",
+  ],
+  icons = [LayoutDashboard, ShieldAlert, GitCompare, NotebookTabs];
 const badges: any = {
   available: Inbox,
   claimed: UserRound,
@@ -36,11 +58,17 @@ const badges: any = {
 };
 const ImportPanel = defineAsyncComponent(() => import("./ImportPanel.vue"));
 const panel = ref("");
+const platformTab = ref("agent");
+function openPlatform(tab: string) {
+  platformTab.value = tab;
+  go(4);
+}
 const users = ref<any[]>([]),
   compact = ref(false),
   advanced = ref(false),
   newProject = ref(false),
   projectName = ref(""),
+  projectZone = ref("Asia/Shanghai"),
   retest = ref<any>();
 const purposes: any = {
   regular: "常规报告",
@@ -77,6 +105,12 @@ const me = ref<any>(),
   arch = ref(val("arch") === "true"),
   sort = ref(val("sort") || "desc");
 const filter = ref<any>({
+  asset: val("asset"),
+  port: val("port"),
+  all_terms: val("all_terms"),
+  any_terms: val("any_terms"),
+  exclude_terms: val("exclude_terms"),
+  full_text: val("full_text") === "true",
   period: val("period"),
   assignee: val("assignee"),
   created_by: val("created_by"),
@@ -106,6 +140,13 @@ function parseTags(value: string) {
 }
 const searchArgs = computed(() => ({
   ...activeFilters.value,
+  ...Object.fromEntries(
+    ["all_terms", "any_terms", "exclude_terms"].map((k) => [
+      k,
+      filter.value[k] ? parseTags(filter.value[k]) : undefined,
+    ]),
+  ),
+  port: filter.value.port ? Number(filter.value.port) : undefined,
   tags: filter.value.tags ? parseTags(filter.value.tags) : undefined,
   keyword: q.value,
   queue: queue.value || undefined,
@@ -122,6 +163,8 @@ function useView(v: any) {
     ...rest
   } = v.filters;
   filter.value = { ...rest, tags: tags?.join(",") || "" };
+  for (const key of ["all_terms", "any_terms", "exclude_terms"])
+    if (rest[key]) filter.value[key] = rest[key].join(",");
   q.value = keyword || "";
   queue.value = k || "";
   sort.value = order || "desc";
@@ -171,11 +214,12 @@ const trend = computed(() =>
 );
 const peak = computed(() => Math.max(1, ...trend.value.map((d) => d.total)));
 const stats = ref<any>({}),
-  pool = ref<any>({ items: [] }),
-  selected = ref<any[]>([]),
+  pool = shallowRef<any>({ items: [] }),
+  selected = shallowRef<any[]>([]),
   project = ref<any>({}),
   reports = ref<any[]>([]),
   busy = ref(false),
+  listBusy = ref(false),
   error = ref(""),
   detail = ref<any>(),
   compare = ref<any>(),
@@ -220,7 +264,12 @@ async function api(n: string, a: any = {}, write = false) {
   const control = n.startsWith("control/");
   const body = {
     ...(!control &&
-    !["get_context", "list_projects", "create_project"].includes(n)
+    ![
+      "get_context",
+      "list_projects",
+      "create_project",
+      "search_all_findings",
+    ].includes(n)
       ? { project_id: pid.value }
       : {}),
     ...a,
@@ -245,6 +294,7 @@ async function api(n: string, a: any = {}, write = false) {
           version_conflict: "版本已变化，请刷新后重试",
           view_exists: "视图名称已存在，可选择覆盖已有视图",
           conflicting_range: "相对时间和具体日期不能同时使用",
+          invalid_asset: "请输入完整 IP、CIDR、域名或 *.example.com",
           invalid_range: "结束时间必须晚于开始时间",
           invalid_cursor: "列表已变化，请重新应用筛选条件返回第一页",
           scheduled: "记录已安排",
@@ -288,9 +338,12 @@ async function signIn() {
   await login();
 }
 async function login() {
-  me.value = await api("get_context");
-
-  projects.value = (await api("list_projects")).items;
+  const [context, list] = await Promise.all([
+    api("get_context"),
+    api("list_projects"),
+  ]);
+  me.value = context;
+  projects.value = list.items;
   if (!projects.value.some((p) => p.id === pid.value))
     pid.value =
       projects.value.find((p) => p.id === me.value.default_project_id)?.id ||
@@ -299,6 +352,19 @@ async function login() {
   await load();
 }
 let loadId = 0;
+const listTop = ref<HTMLElement>();
+const guideOpen = ref(false);
+const selectionTop = ref<HTMLElement>();
+const showSelection = ref(false);
+const moreActions = ref(false);
+const onPage = computed(() => {
+  const keys = new Set(pool.value.items.map((r) => r.id));
+  return selected.value.filter((r) => keys.has(r.id)).length;
+});
+function clearSelection() {
+  selected.value = [];
+  moreActions.value = showSelection.value = false;
+}
 const backupWarning = ref(""),
   defaultCredentials = ref<string[]>([]);
 async function backupHealth(id: number) {
@@ -319,6 +385,33 @@ async function backupHealth(id: number) {
     if (id === loadId) backupWarning.value = "无法读取备份状态";
   }
 }
+let statsRequest = 0;
+const statsError = ref(false);
+async function refreshPoolStats() {
+  const id = ++statsRequest,
+    projectId = pid.value;
+  statsError.value = false;
+  try {
+    const result = await api("get_statistics");
+    if (id === statsRequest && pid.value === projectId && page.value === 1)
+      stats.value = result;
+  } catch {
+    if (id === statsRequest && pid.value === projectId) statsError.value = true;
+  }
+}
+function showStage(stage: string) {
+  if (selected.value.length && !confirm("切换状态会清除当前勾选，继续吗？"))
+    return;
+  filter.value = {};
+  advanced.value = false;
+  q.value = "";
+  arch.value = false;
+  queue.value = stage;
+  load(false, true).then(() => {
+    if (window.matchMedia("(max-width: 780px)").matches)
+      listTop.value?.scrollIntoView({ block: "start" });
+  });
+}
 const searchRequest = computed(() =>
   JSON.stringify({ project_id: pid.value, ...searchArgs.value }),
 );
@@ -337,8 +430,9 @@ async function load(
   if (!paging) {
     lastSearch.value = "";
     cursor.value = [];
-    selected.value = [];
+    clearSelection();
   }
+  listBusy.value = !!direction || searchOnly;
   busy.value = true;
   error.value = "";
   history.replaceState(
@@ -347,7 +441,7 @@ async function load(
     "?" +
       new URLSearchParams({
         ...(activeFilters.value as Record<string, string>),
-        project: pid.value,
+        ...(page.value === 4 ? {} : { project: pid.value }),
         page: String(page.value),
         queue: queue.value,
         q: q.value,
@@ -358,12 +452,13 @@ async function load(
   try {
     const currentPage = page.value;
     const full = !searchOnly && !direction;
+    if (currentPage === 1 && pid.value && full) void refreshPoolStats();
     if (currentPage === 0 && me.value.admin && full) void backupHealth(id);
     const [accounts, info, summary, batches, results] = await Promise.all([
-      currentPage === 4 && me.value.admin ? api("control/users") : null,
-      pid.value && full ? api("get_project") : null,
+      currentPage >= 4 && me.value.admin ? api("control/users") : null,
+      pid.value && full && currentPage !== 4 ? api("get_project") : null,
       pid.value && full && currentPage === 0 ? api("get_statistics") : null,
-      pid.value && full && currentPage !== 4 ? api("list_reports") : null,
+      pid.value && full && currentPage < 4 ? api("list_reports") : null,
       pid.value && currentPage < 3
         ? api("search_findings", {
             ...searchArgs.value,
@@ -380,6 +475,10 @@ async function load(
       lastSearch.value = query;
       cursor.value = target;
       pool.value = results;
+      if (paging) {
+        await nextTick();
+        listTop.value?.scrollIntoView({ block: "start" });
+      }
     }
   } catch (e: any) {
     if (id !== loadId) return;
@@ -390,6 +489,44 @@ async function load(
   } finally {
     if (id === loadId) busy.value = false;
   }
+}
+const cross = ref<any>(),
+  crossBusy = ref(false);
+async function across(next = false) {
+  if (crossBusy.value) return;
+  if (!next && filter.value.report_id)
+    return ElMessage.warning("请先清除当前项目的报告记录筛选");
+  const origin = loadId;
+  const query = next ? cross.value.query : { ...searchArgs.value };
+  crossBusy.value = true;
+  try {
+    const result = await api("search_all_findings", {
+      ...query,
+      cursor: next ? cross.value.next_cursor : undefined,
+    });
+    if (origin !== loadId || (next && !cross.value)) return;
+    cross.value = {
+      ...result,
+      query,
+      items: next ? [...cross.value.items, ...result.items] : result.items,
+    };
+  } catch (e: any) {
+    if (origin === loadId) ElMessage.error(e.message);
+  } finally {
+    crossBusy.value = false;
+  }
+}
+async function visitMatch(item: any) {
+  if (selected.value.length && !confirm("打开记录将清除当前勾选，继续吗？"))
+    return;
+  cross.value = undefined;
+  pid.value = item.project_id;
+  resetProject();
+  const pending = go(1);
+  const request = loadId;
+  await pending;
+  if (request === loadId && pid.value === item.project_id && !error.value)
+    await open(item.id);
 }
 const batchQuery = ref(""),
   batchFilter = ref("all");
@@ -438,14 +575,18 @@ function progressText(r: any) {
     r.counts.delivered
   );
 }
-function changeProject() {
+function resetProject() {
   project.value = {};
   stats.value = {};
   reports.value = [];
   pool.value = { items: [] };
+}
+function changeProject() {
+  resetProject();
   go(0);
 }
-function go(i: number, k = "") {
+function resetPage(i: number, k = "", guide = false) {
+  guideOpen.value = guide;
   batchQuery.value = "";
   batchFilter.value = "all";
   filter.value = {};
@@ -454,14 +595,22 @@ function go(i: number, k = "") {
   queue.value = k;
   q.value = "";
   arch.value = false;
-  load();
+}
+function go(i: number, k = "", guide = false) {
+  resetPage(i, k, guide);
+  return load();
 }
 async function createProject() {
   const name = projectName.value.trim();
   if (name) {
-    pid.value = (await api("create_project", { name }, true)).id;
+    pid.value = (
+      await api("create_project", { name, timezone: projectZone.value }, true)
+    ).id;
     newProject.value = false;
     projectName.value = "";
+    projectZone.value = "Asia/Shanghai";
+    resetProject();
+    resetPage(0);
     await login();
   }
 }
@@ -631,13 +780,20 @@ async function uploadDraft() {
   draft.value = detail.value = null;
   await load();
 }
+let detailRequest = 0;
 async function open(id: string) {
-  detail.value = await api("get_finding", { finding_id: id });
+  const token = ++detailRequest,
+    projectId = pid.value;
+  const record = await api("get_finding", { finding_id: id });
+  if (token !== detailRequest || projectId !== pid.value) return;
+  detail.value = record;
   compare.value = null;
   comparing.value = false;
   candidates.value = [];
   activity.value = [];
-  activity.value = (await api("get_activity", { finding_id: id })).items;
+  const result = await api("get_activity", { finding_id: id });
+  if (token === detailRequest && detail.value?.id === id)
+    activity.value = result.items;
 }
 async function act(n: string, f: any, extra: any = {}) {
   await api(
@@ -655,6 +811,9 @@ function unfinished(f: any) {
     ["unscheduled", "planned"].includes(f.writing_status)
   );
 }
+const canClaim = computed(() =>
+  selected.value.every((f) => unfinished(f) && !f.assignee),
+);
 const mineSelected = computed(
   () =>
     selected.value.length > 0 &&
@@ -764,6 +923,16 @@ async function bulk(n: string) {
     )
   ) {
     await api("batch_manage_findings", data, true);
+    ElMessage.success(
+      (n === "claim_finding"
+        ? "已领取"
+        : n === "archive_finding"
+          ? "已归档"
+          : "已恢复") +
+        " " +
+        data.items.length +
+        " 条记录",
+    );
     await load();
   }
 }
@@ -1123,18 +1292,30 @@ const confirm = window.confirm.bind(window),
       <b class="brand"
         ><i><Layers /></i> FindingHub</b
       >
-      <el-select v-model="pid" @change="changeProject" placeholder="选择项目"
-        ><el-option
-          v-for="p in projects"
-          :key="p.id"
-          :value="p.id"
-          :label="p.name + (p.archived ? ' · 已归档' : '')"
-      /></el-select>
-      <button class="addProject" @click="newProject = true">＋ 新建项目</button
-      ><small>工作空间</small>
-      <nav>
+      <button v-if="page === 4" class="return-project" @click="go(0)">
+        ← 返回工作空间
+      </button>
+      <template v-else>
+        <el-select v-model="pid" @change="changeProject" placeholder="选择项目"
+          ><el-option
+            v-for="p in projects"
+            :key="p.id"
+            :value="p.id"
+            :label="p.name + (p.archived ? ' · 已归档' : '')"
+        /></el-select>
+        <div class="project-actions">
+          <button class="addProject" @click="newProject = true">
+            ＋ 新建项目
+          </button>
+          <button v-if="pid" :class="{ active: page === 5 }" @click="go(5)">
+            <Settings2 :size="14" />项目设置
+          </button>
+        </div>
+        <small>工作空间</small></template
+      >
+      <nav v-if="page !== 4" aria-label="项目工作空间">
         <button
-          v-for="(p, i) in pages"
+          v-for="(p, i) in pages.slice(0, 4)"
           :key="p"
           :class="{ active: i === page }"
           @click="go(i, i === 2 ? 'duplicate' : '')"
@@ -1142,9 +1323,14 @@ const confirm = window.confirm.bind(window),
           <el-icon><component :is="icons[i]" /></el-icon>{{ p }}
         </button>
       </nav>
+      <nav class="platform-nav" aria-label="平台">
+        <button :class="{ active: page === 4 }" @click="openPlatform('agent')">
+          <el-icon><Settings2 /></el-icon>平台设置
+        </button>
+      </nav>
       <footer>
         <span class="avatar">{{ me.name[0].toUpperCase() }}</span><button
-          @click="go(4)"
+          @click="openPlatform('access')"
         >
           {{ me.name
           }}<small>{{ me.admin ? "平台管理员" : "团队成员" }}</small></button
@@ -1153,14 +1339,21 @@ const confirm = window.confirm.bind(window),
         </button>
       </footer>
     </aside>
-    <main v-loading="busy">
+    <main v-loading="busy && !listBusy">
       <div class="top">
-        <button aria-label="收起侧栏" @click="compact = !compact">
+        <button
+          :aria-label="compact ? '展开侧栏' : '收起侧栏'"
+          @click="compact = !compact"
+        >
           <PanelLeft :size="18" /></button
-        ><span>/</span> {{ project.name || "工作空间" }} <span>/</span
-        >{{ pages[page] }}
+        ><span>/</span>
+        {{ page === 4 ? "FindingHub" : project.name || "工作空间" }}
+        <span>/</span>{{ pages[page] }}
         <div class="spacer" />
-        <button @click="go(4)" class="account">
+        <button class="mobile-exit" aria-label="退出登录" @click="logout">
+          <LogOut :size="17" />退出
+        </button>
+        <button @click="openPlatform('access')" class="account">
           <span class="avatar">{{ me.name[0].toUpperCase() }}</span>{{ me.name
           }}<ChevronDown :size="14" />
         </button>
@@ -1168,25 +1361,32 @@ const confirm = window.confirm.bind(window),
       <header>
         <div>
           <h1>{{ pages[page] }}</h1>
-          <small v-if="pid"
+          <small v-if="page === 4">{{
+            me.admin
+              ? "管理平台用户与全站备份，配置个人账号和 Agent 接入。"
+              : "管理个人账号和 Agent 接入，适用于你有权访问的所有项目。"
+          }}</small>
+          <small v-else-if="pid"
             >{{ me.admin ? "管理员" : "项目成员" }}　·　{{
               Object.keys(project.members || {}).length
             }}
             位成员　·　{{ project.timezone }}</small
           >
         </div>
-        <div class="bar" v-if="pid">
+        <div class="bar" v-if="pid && page !== 4">
           <el-button
-            v-if="page === 4 && !project.archived"
+            v-if="page === 5 && !project.archived"
             :disabled="me.default_project_id === pid"
             @click="settingsDefault"
             >{{
               me.default_project_id === pid ? "已设为默认项目" : "设为默认项目"
             }}</el-button
           >
-          <el-button @click="panel = '操作记录'">操作记录</el-button>
-          <el-button v-if="canWrite" @click="panel = '批量导入'"
-            >批量导入</el-button
+          <el-button @click="panel = '操作记录'"
+            ><HistoryIcon :size="15" />操作记录</el-button
+          >
+          <el-button v-if="page < 4 && canWrite" @click="panel = '批量导入'"
+            ><Upload :size="15" />批量导入</el-button
           >
           <el-button
             v-if="pid && page < 3 && canWrite"
@@ -1224,7 +1424,9 @@ const confirm = window.confirm.bind(window),
         ><el-button @click="load()">重试</el-button>
         <el-button v-if="page < 3" @click="go(1)">重置筛选</el-button></el-alert
       >
-      <el-empty v-else-if="!pid && page !== 4" description="还没有可用项目"
+      <el-empty
+        v-else-if="!pid && page !== 4"
+        description="先新建项目来存放漏洞和报告。如果要加入已有项目，请联系项目管理员。"
         ><el-button type="primary" @click="newProject = true"
           >新建项目</el-button
         ></el-empty
@@ -1237,13 +1439,22 @@ const confirm = window.confirm.bind(window),
             type="warning"
             :closable="false"
             style="margin-bottom: 16px"
-            ><el-button link @click="go(4)">前往设置</el-button></el-alert
+            ><el-button link @click="openPlatform('backup')"
+              >查看平台备份</el-button
+            ></el-alert
           >
+          <div class="work-next getting-started">
+            <b>第一次使用？</b>
+            <span>登记漏洞 → 领取撰写 → 登记已写 → 确认交付</span>
+            <button @click="go(1, '', true)">
+              到漏洞池查看每一步 <ArrowUpRight :size="15" />
+            </button>
+          </div>
           <div class="overview">
             <article>
               <div class="line">
                 <h3>工作队列</h3>
-                <button @click="inventory">我的库存</button
+                <button @click="inventory">我提交或发现的待领取项</button
                 ><button v-if="stats.overdue" @click="go(1, 'overdue')">
                   通报逾期 {{ stats.overdue }}
                 </button>
@@ -1306,17 +1517,52 @@ const confirm = window.confirm.bind(window),
             <small>附件可选，仅提示明确缺失的材料</small>
           </article>
         </template>
-        <article>
-          <div class="bar">
-            <h3>{{ page === 0 ? "最近登记" : "记录" }} · {{ pool.total }}</h3>
+        <article v-if="page === 2" class="duplicate-help">
+          <h3>如何查重？</h3>
+          <p>
+            这里列出已标记为「疑似重复」的记录。要查找新候选，请在漏洞池打开一条记录，点「对比其他记录」。平台按正文、来源、标题、标签以及资产、接口、参数、漏洞类型和根因推荐候选，不会自动合并。
+          </p>
+          <small
+            >可以直接告诉
+            Agent「帮我查重当前项目，列出候选编号、相同点和差异，先别修改。」</small
+          >
+          <el-button link type="primary" @click="go(1)">去漏洞池</el-button>
+        </article>
+        <PoolGuide
+          v-model="guideOpen"
+          v-if="page === 1"
+          :stats="stats"
+          :failed="statsError"
+          :queue="queue || ''"
+          :writable="canWrite"
+          :filtered="!!q || arch || !!Object.keys(activeFilters).length"
+          @stage="showStage"
+          @retry="refreshPoolStats"
+          @create="edit()"
+          @reports="go(3)"
+        />
+        <article class="pool" ref="listTop">
+          <div class="pool-title">
+            <h3>
+              {{ page === 0 ? "最近登记" : "漏洞列表" }}
+              <span>{{ pool.total ?? 0 }}</span>
+            </h3>
+            <small>点击标题查看详情，勾选记录可跨页批量处理</small>
+          </div>
+          <div class="bar search-tools">
             <el-input
               v-model="q"
               :prefix-icon="Search"
-              placeholder="按编号、标题、正文搜索"
+              placeholder="搜索编号、标题或正文"
               clearable
               @clear="load(false, true)"
               @keyup.enter="load(false, true)"
-            />
+              ><template #suffix
+                ><button type="button" @click="load(false, true)">
+                  搜索
+                </button></template
+              ></el-input
+            >
             <el-select
               v-model="queue"
               clearable
@@ -1327,6 +1573,10 @@ const confirm = window.confirm.bind(window),
                 :key="k"
                 :label="label"
                 :value="k" /><el-option
+                label="已领取 · 全部成员"
+                value="writing" /><el-option
+                label="已交付"
+                value="delivered" /><el-option
                 label="领取满 7 天未写"
                 value="stale" /><el-option
                 label="未安排常规写作"
@@ -1349,8 +1599,62 @@ const confirm = window.confirm.bind(window),
               "
               >{{ sort === "asc" ? "最早" : "最新" }}</el-button
             >
+            <el-button :loading="crossBusy" @click="across()"
+              >跨项目搜索</el-button
+            >
             <el-button @click="showViews">我的视图</el-button>
           </div>
+          <section v-if="advanced" class="extended-search">
+            <div class="bar">
+              <b>资产与全文</b>
+              <el-checkbox v-model="filter.full_text">扩展全文搜索</el-checkbox>
+            </div>
+            <small
+              >资产或组合条件会自动搜索自定义字段、标签、来源、原始贡献和附件路径。关键词用逗号分隔。</small
+            >
+            <div class="query-fields">
+              <label
+                >IP、网段或域名<el-input
+                  v-model.trim="filter.asset"
+                  clearable
+                  placeholder="精确 IP、CIDR 或 *.example.com"
+              /></label>
+              <label
+                >端口<el-input
+                  v-model.trim="filter.port"
+                  type="number"
+                  min="1"
+                  max="65535"
+                  placeholder="1–65535"
+              /></label>
+              <label
+                >全部包含<el-input
+                  v-model="filter.all_terms"
+                  clearable
+                  placeholder="词一，词二"
+              /></label>
+              <label
+                >任一包含<el-input
+                  v-model="filter.any_terms"
+                  clearable
+                  placeholder="词一，词二"
+              /></label>
+              <label
+                >排除<el-input
+                  v-model="filter.exclude_terms"
+                  clearable
+                  placeholder="不包含这些词"
+              /></label>
+            </div>
+            <div class="bar">
+              <el-button type="primary" @click="load(false, true)"
+                >搜索本项目</el-button
+              >
+              <el-button :loading="crossBusy" @click="across()"
+                >搜索全部可见项目</el-button
+              >
+            </div>
+          </section>
           <div class="bar filters" v-if="advanced">
             <el-select
               v-model="filter.period"
@@ -1408,197 +1712,221 @@ const confirm = window.confirm.bind(window),
               v-model="filter.end"
               :disabled="!!filter.period"
             />
-            <el-checkbox v-model="filter.mine">我的库存</el-checkbox
+            <el-checkbox v-model="filter.mine"
+              >我提交或发现的未安排项</el-checkbox
             ><el-checkbox v-model="filter.unclaimed">无人认领</el-checkbox
             ><el-button type="primary" @click="load(false, true)"
               >应用</el-button
             ><el-button @click="go(1)">重置</el-button>
           </div>
-          <div class="bar" v-if="ids.length">
-            跨页已选 {{ ids.length }} 条
-            <small v-if="ids.length > 100"
-              >每次最多处理 100 条，请缩小选择范围</small
-            >
-            <small
-              v-else-if="
-                !manageable &&
-                !selected.every((f) => unfinished(f) && !f.assignee)
-              "
-              >领取、归还和登记已写时，请分开选择待领取项与本人未写项</small
-            >
-            <el-button @click="checkEvidence()">证据检查</el-button
-            ><el-button type="primary" @click="shareSelection()"
-              >复制给 Agent</el-button
-            >
-            <el-button @click="load(false, true)">清空</el-button>
-            <template v-if="canWrite">
-              <el-button
-                v-if="selected.every((f) => unfinished(f) && !f.assignee)"
-                :disabled="ids.length > 100"
-                type="primary"
-                @click="bulk('claim_finding')"
-                >领取</el-button
-              >
-              <el-button
-                v-if="mineSelected"
-                :disabled="ids.length > 100"
-                type="primary"
-                @click="startTask('written')"
-                >登记已写</el-button
-              >
-              <el-button
-                v-if="manageable"
-                :disabled="ids.length > 100"
-                @click="startTask('release')"
-                >{{ mineSelected ? "归还" : "管理员回收" }}</el-button
-              >
-              <el-button
-                v-if="manageable"
-                :disabled="ids.length > 100"
-                @click="startTask('assign')"
-                >转交</el-button
-              ><el-button @click="bulk('archive_finding')">归档</el-button
-              ><el-button @click="bulk('restore_finding')">恢复</el-button
-              ><el-button @click="download('export_findings', selection)"
-                >下载原始资料</el-button
-              >
-              <details class="manual-plan">
-                <summary>手动安排报告（可选）</summary>
-                <div class="bar">
-                  <el-select v-model="purpose"
-                    ><el-option
-                      v-for="(v, k) in {
-                        regular: '常规',
-                        urgent: '紧急通报',
-                        summary: '汇总',
-                        retest: '复测',
-                      }"
-                      :value="k"
-                      :label="v" /></el-select
-                  ><el-select
-                    placeholder="加入已有批次"
-                    @change="appendToReport"
-                    ><el-option
-                      v-for="r in openReports.filter(
-                        (x) => x.count + selected.length <= 100,
-                      )"
-                      :label="r.name"
-                      :value="r.id" /></el-select
-                  ><el-button @click="batch">新建批次</el-button>
-                </div>
-              </details></template
-            >
-          </div>
-          <el-table
-            :key="cursor.length + ':' + pid + ':' + page"
-            :data="pool.items"
-            row-key="id"
-            empty-text="当前没有记录"
+          <div
+            v-loading="busy && listBusy"
+            :aria-busy="busy"
+            :inert="busy"
+            class="result-area"
           >
-            <el-table-column width="48"
-              ><template #header
-                ><input
-                  type="checkbox"
-                  aria-label="选择本页"
-                  :checked="
-                    pool.items.length > 0 &&
-                    pool.items.every((x) => ids.includes(x.id))
-                  "
-                  @change="
-                    (e) =>
-                      (selected = selected
-                        .filter((x) => !pool.items.some((y) => x.id === y.id))
-                        .concat(
-                          (e.target as HTMLInputElement).checked
-                            ? pool.items
-                            : [],
-                        ))
-                  " /></template
-              ><template #default="{ row }"
-                ><input
-                  type="checkbox"
-                  :aria-label="row.number"
-                  :checked="ids.includes(row.id)"
-                  @change="
-                    selected = ids.includes(row.id)
-                      ? selected.filter((x) => x.id !== row.id)
-                      : [...selected, row]
-                  " /></template
-            ></el-table-column>
-            <el-table-column prop="number" label="编号" width="105" />
-            <el-table-column label="标题" min-width="185"
-              ><template #default="{ row }"
-                ><el-button link type="primary" @click="open(row.id)">{{
-                  row.title
-                }}</el-button>
-                {{
-                  row.archived ? "已归档" : row.merged_into ? "已合并" : ""
-                }}</template
-              ></el-table-column
-            >
-            <el-table-column label="写作进度" width="110"
-              ><template #default="{ row }"
-                ><el-tag effect="light">{{
-                  !filter.report_id && unfinished(row)
-                    ? row.assignee
-                      ? "已领取"
-                      : "待领取"
-                    : states[row.report_status]
-                }}</el-tag></template
-              ></el-table-column
-            >
-            <el-table-column label="领取人" width="128"
-              ><template #default="{ row }">
+            <div class="selection-panel" ref="selectionTop" v-if="ids.length">
+              <div class="selection-head">
+                <div class="selection-count" aria-live="polite">
+                  <ListChecks :size="19" />已选 {{ ids.length }} 条
+                </div>
+                <small
+                  >本页 {{ onPage }} 条<span v-if="onPage < ids.length"
+                    >，其他页 {{ ids.length - onPage }} 条</span
+                  >
+                  · 操作将应用到全部已选记录</small
+                >
+                <button
+                  @click="showSelection = !showSelection"
+                  :aria-expanded="showSelection"
+                >
+                  {{ showSelection ? "收起清单" : "查看已选" }}
+                </button>
+                <button @click="clearSelection">
+                  <X :size="15" />清除选择
+                </button>
+              </div>
+              <div v-if="showSelection" class="selection-items">
+                <button
+                  v-for="f in selected"
+                  :key="f.id"
+                  @click="selected = selected.filter((x) => x.id !== f.id)"
+                  :aria-label="'取消选择 ' + f.number"
+                >
+                  {{ f.number }} · {{ f.title }} <X :size="14" />
+                </button>
+              </div>
+              <div class="selection-actions">
                 <el-button
-                  v-if="canWrite && unfinished(row) && !row.assignee"
-                  link
+                  v-if="canWrite && canClaim"
                   type="primary"
-                  :disabled="!!ids.length"
-                  @click="act('claim_finding', row)"
-                  >领取</el-button
+                  :disabled="ids.length > 100"
+                  @click="bulk('claim_finding')"
+                  ><CheckCheck />领取并负责撰写</el-button
                 >
-                <span
-                  v-else
-                  :title="
-                    row.claimed_at
-                      ? new Date(row.claimed_at).toLocaleString()
-                      : ''
-                  "
-                  >{{ row.assignee || "—" }}</span
+                <el-button
+                  v-if="canWrite && mineSelected"
+                  type="primary"
+                  :disabled="ids.length > 100"
+                  @click="startTask('written')"
+                  ><CheckCheck />登记报告已写完</el-button
                 >
-                <el-tag v-if="row.stale" size="small" type="warning"
-                  >满 7 天</el-tag
+                <el-button
+                  v-if="canWrite && manageable"
+                  :disabled="ids.length > 100"
+                  @click="startTask('assign')"
+                  >转交给成员</el-button
                 >
-              </template></el-table-column
-            >
-            <el-table-column label="附件" width="108"
-              ><template #default="{ row }"
-                >{{ row.attachment_count }}
-                <el-tag v-if="row.missing_count" type="warning" size="small"
-                  >缺 {{ row.missing_count }}</el-tag
-                ></template
-              ></el-table-column
-            ><el-table-column label="登记日期" width="125"
-              ><template #default="{ row }">{{
-                row.created_at.slice(0, 10)
-              }}</template></el-table-column
-            >
-          </el-table>
-          <div class="bar">
-            <el-button :disabled="busy || !cursor.length" @click="load('prev')"
-              >上一页</el-button
-            >第 {{ cursor.length + 1 }} 页<el-button
-              :disabled="busy || !pool.next_cursor"
-              @click="load('next')"
-              >下一页</el-button
-            >
+                <el-button
+                  v-if="canWrite && manageable"
+                  :disabled="ids.length > 100"
+                  @click="startTask('release')"
+                  >{{
+                    mineSelected ? "归还到漏洞池" : "回收至漏洞池"
+                  }}</el-button
+                >
+                <el-button :disabled="ids.length > 500" @click="checkEvidence()"
+                  ><ListChecks />检查附件与引用</el-button
+                >
+                <el-button
+                  :loading="exportProgress !== undefined"
+                  @click="download('export_findings', selection)"
+                  ><Download />下载资料包</el-button
+                >
+                <button
+                  class="expand-actions"
+                  :aria-expanded="moreActions"
+                  @click="moreActions = !moreActions"
+                >
+                  {{ moreActions ? "收起更多操作" : "更多操作" }}
+                  <ChevronDown :size="16" />
+                </button>
+              </div>
+              <p v-if="ids.length > 100">
+                批量变更和安排报告每次最多 100 条，附件检查最多 500
+                条。可在「查看已选」中移除记录。
+              </p>
+              <p v-else-if="!canWrite">当前项目已归档，仍可查看和下载资料。</p>
+              <p v-else-if="canClaim">
+                领取后，你将成为撰写人。写完后可在「我领取的未写项」中登记报告。
+              </p>
+              <p v-else-if="mineSelected">
+                登记已写会记录报告名称和所含漏洞，实际交付后再标记为已交付。
+              </p>
+              <p v-else-if="!manageable">
+                只有待领取的记录可以一起领取。要登记已写，请只选择自己领取的未写项。
+              </p>
+              <div class="extra-actions" v-if="moreActions">
+                <div>
+                  <ClipboardList />
+                  <div>
+                    <b>交给 AI 助手（Agent）</b>
+                    <p>
+                      预览并复制资料清单，粘贴给已连接平台的助手。不会自动发送正文或附件。
+                    </p>
+                  </div>
+                  <el-button @click="shareSelection()">预览资料清单</el-button>
+                </div>
+                <template v-if="canWrite">
+                  <div>
+                    <FilePlus2 />
+                    <div>
+                      <b>安排报告批次</b>
+                      <p>
+                        把多条漏洞放进同一份报告，锁定当前版本并跟踪写作进度。
+                      </p>
+                    </div>
+                    <div class="plan">
+                      <el-select
+                        v-if="
+                          openReports.some(
+                            (r) => r.count + selected.length <= 100,
+                          )
+                        "
+                        placeholder="加入已有批次"
+                        @change="appendToReport"
+                      >
+                        <el-option
+                          v-for="r in openReports.filter(
+                            (x) => x.count + selected.length <= 100,
+                          )"
+                          :key="r.id"
+                          :label="r.name"
+                          :value="r.id"
+                        />
+                      </el-select>
+                      <el-button :disabled="ids.length > 100" @click="batch"
+                        >新建批次</el-button
+                      >
+                    </div>
+                  </div>
+                  <div v-if="selected.every((f) => !f.archived)">
+                    <Archive />
+                    <div>
+                      <b>归档记录</b>
+                      <p>
+                        从默认列表隐藏，保留历史。勾选「含归档与合并」可找回。
+                      </p>
+                    </div>
+                    <el-button
+                      :disabled="ids.length > 100"
+                      @click="bulk('archive_finding')"
+                      >归档所选</el-button
+                    >
+                  </div>
+                  <div v-else-if="selected.every((f) => f.archived)">
+                    <RotateCcw />
+                    <div>
+                      <b>恢复记录</b>
+                      <p>取消归档，已合并的记录仍保持合并状态。</p>
+                    </div>
+                    <el-button
+                      :disabled="ids.length > 100"
+                      @click="bulk('restore_finding')"
+                      >恢复所选</el-button
+                    >
+                  </div>
+                  <p v-else>
+                    请分开选择已归档和未归档的记录，再执行恢复或归档。
+                  </p>
+                </template>
+              </div>
+            </div>
+            <FindingList
+              v-model="selected"
+              :rows="pool.items"
+              :writable="canWrite"
+              :states="states"
+              :report-mode="!!filter.report_id"
+              :unfinished="unfinished"
+              @open="open"
+              @claim="act('claim_finding', $event)"
+            />
+            <div class="bar pager">
+              <button
+                v-if="ids.length"
+                class="back-to-actions"
+                @click="selectionTop?.scrollIntoView({ block: 'start' })"
+              >
+                <ListChecks :size="16" />处理已选 {{ ids.length }} 条
+              </button>
+              <el-button
+                :disabled="busy || !cursor.length"
+                @click="load('prev')"
+                >上一页</el-button
+              >第 {{ cursor.length + 1 }} 页<el-button
+                :disabled="busy || !pool.next_cursor"
+                @click="load('next')"
+                >下一页</el-button
+              >
+            </div>
           </div>
         </article></template
       >
       <article v-else-if="page === 3">
         <el-empty
           v-if="!reports.length"
-          description="从漏洞池领取，写完后由 Agent 自动登记，也可以勾选已领取的漏洞登记已写"
+          description="还没有报告。请先到漏洞池领取记录，写完后勾选自己领取的记录，点击「登记报告已写完」。"
         />
         <div class="bar" v-if="reports.length">
           <el-input
@@ -1673,7 +2001,9 @@ const confirm = window.confirm.bind(window),
       </article>
       <Team
         v-else
-        :key="pid"
+        :key="page === 4 ? 'platform' : pid"
+        :platform="page === 4"
+        v-model:platform-tab="platformTab"
         :users="users"
         :me="me"
         :project="project"
@@ -1683,6 +2013,40 @@ const confirm = window.confirm.bind(window),
         :settings="settings"
       />
     </main>
+    <el-dialog
+      :model-value="!!cross"
+      title="跨项目搜索"
+      width="780px"
+      @close="cross = undefined"
+    >
+      <template v-if="cross">
+        <p>
+          共 {{ cross.total }} 条 ·
+          按项目分组，包含可访问的归档项目。点击记录切换到对应项目。
+        </p>
+        <el-empty v-if="!cross.total" description="没有符合全部条件的记录" />
+        <button
+          v-for="item in cross.items"
+          :key="item.project_id + item.id"
+          class="global-result"
+          @click="visitMatch(item)"
+        >
+          <small
+            >{{ item.project_name }}
+            {{ item.project_archived ? "· 已归档" : "" }} ·
+            {{ item.number }}</small
+          >
+          <b>{{ item.title }}</b>
+          <small>{{ states[item.report_status] || item.report_status }}</small>
+        </button>
+        <el-button
+          v-if="cross.next_cursor"
+          :loading="crossBusy"
+          @click="across(true)"
+          >加载更多</el-button
+        >
+      </template>
+    </el-dialog>
     <el-dialog
       append-to-body
       :model-value="!!evidence"
@@ -1744,7 +2108,9 @@ const confirm = window.confirm.bind(window),
     </el-dialog>
     <el-dialog v-model="newProject" title="新建项目" width="min(420px,92vw)"
       ><form class="stack" @submit.prevent="createProject">
-        <el-input placeholder="项目名称" v-model="projectName" /><el-button
+        <el-input placeholder="项目名称" v-model="projectName" /><label
+          >项目时区</label
+        ><ProjectZone v-model="projectZone" /><el-button
           type="primary"
           native-type="submit"
           >创建项目</el-button
@@ -2173,12 +2539,12 @@ const confirm = window.confirm.bind(window),
       @close="report = null"
       ><template v-if="report"
         ><div class="bar">
-          <el-button @click="checkEvidence(report)">证据检查</el-button
+          <el-button @click="checkEvidence(report)">检查附件与引用</el-button
           ><el-button
             type="primary"
             :disabled="!report.items.length"
             @click="shareSelection(report)"
-            >复制给 Agent</el-button
+            >预览 AI 助手资料清单</el-button
           ><small
             >个人 Agent
             写完后登记已写，交给客户后直接登记已交付。部分交付时单独更新对应条目。</small

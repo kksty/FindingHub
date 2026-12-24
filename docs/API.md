@@ -13,8 +13,9 @@
 |update_project|/api/v1/projects/update_project|修改项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|search_all_findings|/api/v1/findings/search_all_findings|跨全部可访问项目只读查询。无需 project_id，不接受 report_id。按项目分组，组内按登记时间排序。每条含 project_id、project_name、project_archived 和 timezone。|
 |search_findings|/api/v1/findings/search_findings|直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
-|find_duplicates|/api/v1/findings/find_duplicates|查询同项目未关联的候选，按正文、来源、标题和共同标签提供依据，默认20最多100。仅提示，需核对后再关联。只读。仅限授权范围|
+|find_duplicates|/api/v1/findings/find_duplicates|查询同项目未关联的候选，按正文、来源、标题、共同标签、资产、接口、参数、漏洞类型和根因提供依据，默认20最多100。仅提示，需核对后再关联。只读。仅限授权范围|
 |get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
 |list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
 |list_attachments|/api/v1/findings/list_attachments|附件清单。只读。仅限授权范围|
@@ -64,6 +65,8 @@
 |save_view|/api/v1/findings/save_view|保存私人筛选。filters 使用 search_findings 参数，不含项目和分页。覆盖时同时传视图 ID 和版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |delete_view|/api/v1/findings/delete_view|删除本人保存的筛选，不删除漏洞。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 
+POST /api/v1/skill/login 使用账号密码换取长期业务凭据，返回 user 和 credential，响应禁止缓存。凭据通过 hub Cookie 使用，无固定过期时间，不可用于管理接口，当前凭据退出 logout 除外。网页调用 /api/v1/control/revoke_skills 可撤销本人全部长期 Skill 凭据。改密、停用和管理员角色变更也会撤销凭据。旧版 Basic 密码不受撤销 Skill 凭据影响。
+
 POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。[本地管理 MCP](CONTROL.md) 和 Web 控制面使用 Web 身份访问 /api/v1/control/{op}，包括 users、create_user、reset_password、change_password、enable、disable、grant_admin、revoke_admin、backup_status、backup_settings、backup_now、logout、member。新建用户需传 user 和 password。
 
 附件按服务端返回的 /transfer/ 相对路径传输，票据有效期十分钟。get_export 状态为 queued 或 running 时继续轮询，ready 时检查 missing 并下载，failed 时保留原业务状态。
@@ -74,11 +77,23 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 
 ## 并发与个人视图
 
+两种搜索均支持以下条件。不同条件同时满足，默认隐藏已归档和已合并的记录。跨项目时包含可访问的归档项目，日期按各自时区计算。翻页原样传回 next_cursor，不解析或修改它。
+
+| 参数 | 语义 |
+| --- | --- |
+| keyword | 大小写不敏感的连续文本，默认查编号、标题、正文 |
+| full_text | true 时增加标签、metadata 键值、来源引用、原始贡献和关联附件路径，不解析附件内容 |
+| all_terms / any_terms / exclude_terms | 字符串数组，各最多 32 项，分别表示全部命中、任意命中、全部排除 |
+| asset | 精确 IPv4/IPv6、CIDR、完整域名或 *.example.org（不含根域） |
+| port | 1–65535 整数，匹配已记录的显式端口 |
+
+组合词、资产或端口条件自动启用扩展全文。匹配单位为整条记录，多资产记录的主机与端口须回看原文确认对应关系。create_project 支持可选 IANA timezone，默认 Asia/Shanghai。update_project 修改已有项目时区须管理员权限和 expected_version。
+
 合并和关联时传入 expected_target_version 锁定对照记录版本，冲突后重新预览两条记录。save_view 新建时传 name 和 filters，覆盖时同时传 view_id 和 expected_version。filters 使用 search_findings 的条件，排除 project_id、limit 和 cursor。period 与 start、end 互斥，本周从项目当地周一开始。每个账号只能访问本项目内自己的视图。
 
 ## 候选与重复审核
 
-`find_duplicates` 传入 project_id、finding_id 和可选的 limit，返回源记录 version、总数 total 以及候选 items。每项包含 id、number、title、version、reasons。优先按正文、来源、标题的匹配项数排序，再按共同标签数量和登记时间倒序排列。候选不会自动进入审核队列。
+`find_duplicates` 传入 project_id、finding_id 和可选的 limit，返回源记录 version、总数 total 以及候选 items。每项包含 id、number、title、version、reasons。优先按除标签外的匹配项数排序，再按共同标签数量和登记时间倒序排列。候选不会自动进入审核队列。
 
 `link_findings` 的 relation 可用 possible、related、recurrence、independent。同一对记录以双方最近一次判断为准。`search_findings` 设置 queue 为 duplicate 返回仍待审核的来源记录，`get_finding` 的 pending_duplicates 列出待核对的目标。current_relations 返回双方当前有效的判断，peer_id 指向另一条记录。原有 relations 字段保留该记录发出的关联。已归档或已合并的记录不能发起或接受新关联。
 

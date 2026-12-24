@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
-import { ElMessage } from "element-plus";
+import "element-plus/es/components/table/style/css";
+import { ElTable, ElTableColumn, ElMessage } from "element-plus";
 const props = defineProps<{ mode: string; api: Function }>();
 defineEmits(["close"]);
 const raw = ref(""),

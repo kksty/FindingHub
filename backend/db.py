@@ -87,7 +87,7 @@ class Event(Base):
 
 
 def token_hash(raw):
-    if raw.startswith("session."):
+    if raw.startswith(("session.", "skill.")):
         import hmac
 
         return hmac.digest(
@@ -96,7 +96,15 @@ def token_hash(raw):
     return digest(raw.encode())
 
 
-def new_session(s, user):
-    raw = "session." + secrets.token_urlsafe(40)
-    s.add(Token(user=user, hash=token_hash(raw), scope="session", expires=now(0.5)))
+def new_session(s, user, *, skill=False):
+    scope = "skill" if skill else "session"
+    raw = scope + "." + secrets.token_urlsafe(40)
+    s.add(
+        Token(
+            user=user,
+            hash=token_hash(raw),
+            scope=scope,
+            expires=None if skill else now(0.5),
+        )
+    )
     return raw

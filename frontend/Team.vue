@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import ProjectZone from "./ProjectZone.vue";
+import { computed, ref, watch } from "vue";
 import SkillSetup from "./SkillSetup.vue";
 import McpSetup from "./McpSetup.vue";
 import BackupSettings from "./BackupSettings.vue";
@@ -8,6 +9,7 @@ import { UserPlus, KeyRound, ShieldCheck, UsersRound } from "@lucide/vue";
 const prompt = window.prompt.bind(window);
 const props = defineProps<{
   me: any;
+  platform: boolean;
   project: any;
   users: any[];
 
@@ -18,7 +20,26 @@ const props = defineProps<{
 }>();
 const plainHttp = location.protocol === "http:" && !window.isSecureContext;
 const mode = ref("skill");
-const tab = ref("agent");
+const platformTab = defineModel<string>("platformTab", { required: true });
+const projectTab = ref("members");
+const tab = computed({
+  get: () => (props.platform ? platformTab.value : projectTab.value),
+  set: (value) => {
+    if (props.platform) platformTab.value = value;
+    else projectTab.value = value;
+  },
+});
+const zone = ref(props.project.timezone);
+watch(
+  () => props.project.timezone,
+  (value) => {
+    zone.value = value;
+  },
+);
+async function saveZone() {
+  await props.settings("update_project", { timezone: zone.value });
+  ElMessage.success("项目时区已更新");
+}
 const lead = computed(() => props.me.admin);
 const form = ref<any>(),
   member = ref(""),
@@ -75,7 +96,7 @@ function toggle(u: any) {
 <template>
   <article class="team">
     <el-tabs v-model="tab">
-      <el-tab-pane name="agent" label="Agent 接入">
+      <el-tab-pane v-if="platform" name="agent" label="Agent 接入">
         <template v-if="tab === 'agent'">
           <div class="bar">
             <el-button
@@ -94,12 +115,16 @@ function toggle(u: any) {
             HTTP，账号和资料会以未加密方式传输。请在可信网络中使用，建议启用
             HTTPS。
           </p>
-          <SkillSetup v-if="mode === 'skill'" :me="me" />
+          <SkillSetup v-if="mode === 'skill'" :me="me" :control="control" />
           <McpSetup v-else :me="me" />
         </template>
       </el-tab-pane>
 
-      <el-tab-pane v-if="project.id" name="members" label="项目成员">
+      <el-tab-pane
+        v-if="!platform && project.id"
+        name="members"
+        label="项目成员"
+      >
         <div class="bar">
           <UsersRound />
           <h3>
@@ -141,13 +166,6 @@ function toggle(u: any) {
           <el-button
             @click="
               settings('update_project', {
-                timezone: prompt('项目时区', project.timezone),
-              })
-            "
-            >时区 · {{ project.timezone }}</el-button
-          ><el-button
-            @click="
-              settings('update_project', {
                 convention: prompt('字段约定', project.convention || ''),
               })
             "
@@ -160,7 +178,27 @@ function toggle(u: any) {
           >
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="me.admin" label="用户管理" name="accounts">
+      <el-tab-pane v-if="!platform && project.id" name="zone" label="项目时区">
+        <h3>项目时区</h3>
+        <p>
+          “今天、本周、本月”和每日趋势按此时区计算。修改时区不会改变原始登记时间。
+        </p>
+        <div class="bar">
+          <ProjectZone
+            v-model="zone"
+            :disabled="!lead || !!project.archived"
+            style="width: 320px; max-width: 100%"
+          />
+          <el-button
+            v-if="lead"
+            type="primary"
+            :disabled="zone === project.timezone || !!project.archived"
+            @click="saveZone"
+            >保存时区</el-button
+          >
+        </div>
+      </el-tab-pane>
+      <el-tab-pane v-if="platform && me.admin" label="用户管理" name="accounts">
         <div class="bar">
           <ShieldCheck />
           <h3>平台账号</h3>
@@ -192,10 +230,10 @@ function toggle(u: any) {
           >
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="me.admin" name="backup" label="自动备份"
+      <el-tab-pane v-if="platform && me.admin" name="backup" label="自动备份"
         ><BackupSettings v-if="tab === 'backup'" :api="api"
       /></el-tab-pane>
-      <el-tab-pane name="access" label="我的账号">
+      <el-tab-pane v-if="platform" name="access" label="我的账号">
         <div class="bar">
           <KeyRound />
           <h3>{{ me.name }} · 访问凭证</h3>
@@ -236,7 +274,7 @@ function toggle(u: any) {
         placeholder="新密码，至少 8 位"
       /><small>{{
         form.op === "create_user"
-          ? "创建后在项目成员中分配权限。"
+          ? "创建后进入「项目设置 → 项目成员」分配权限。"
           : "更改密码将撤销该账号的所有会话。"
       }}</small
       ><el-button type="primary" :loading="saving" native-type="submit"

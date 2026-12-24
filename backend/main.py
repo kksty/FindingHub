@@ -26,6 +26,7 @@ from .db import (
     digest,
     engine,
     new_session,
+    token_hash,
     now,
     select,
     uid,
@@ -83,7 +84,11 @@ def cleanup():
             if file.is_file() and file.stat().st_mtime < time.time() - 90000:
                 file.unlink(missing_ok=True)
     with Session(engine) as s, s.begin():
-        s.execute(Token.__table__.delete().where(Token.expires < now()))
+        s.execute(
+            Token.__table__.delete().where(
+                (Token.expires < now()) | Token.revoked.is_not(None)
+            )
+        )
         for row in s.scalars(select(Project).with_for_update()):
             p = fetch(s, row, files_only=True)
             for k, b in list(p["files"].items()):
@@ -157,7 +162,7 @@ limits = {}
 @app.middleware("http")
 async def gate(req: Request, call_next):
     ip = req.client.host if req.client else "local"
-    logging_in = req.url.path == "/api/v1/login"
+    logging_in = req.url.path in ("/api/v1/login", "/api/v1/skill/login")
     if logging_in:
         ip += "/login"
     bucket = int(time.time() / 60)
@@ -323,7 +328,9 @@ def revoke_all(s, user):
 
 
 @app.post("/api/v1/login")
+@app.post("/api/v1/skill/login")
 def login(body: dict, req: Request):
+    skill = req.url.path == "/api/v1/skill/login"
     username = body.get("username")
     check(isinstance(username, str) and 0 < len(username) <= 80)
     with Session(engine) as s, s.begin():
@@ -339,12 +346,29 @@ def login(body: dict, req: Request):
                 project="",
                 user=username,
                 client=client_name(req),
-                action="login",
+                action="skill_login" if skill else "login",
                 resource=username,
                 time=now(),
                 result="ok",
             )
         )
+        if skill:
+            previous = req.cookies.get("hub", "")
+            if previous.startswith("skill."):
+                s.execute(
+                    update(Token)
+                    .where(
+                        Token.user == username,
+                        Token.scope == "skill",
+                        Token.hash == token_hash(previous),
+                        Token.revoked.is_(None),
+                    )
+                    .values(revoked=now())
+                )
+            return JSONResponse(
+                {"user": username, "credential": new_session(s, username, skill=True)},
+                headers={"Cache-Control": "no-store"},
+            )
         response = JSONResponse({"ok": True})
         response.set_cookie(
             "hub",
@@ -362,7 +386,7 @@ def control(op: str, req: Request, body: dict):
     try:
         with Session(engine) as s, s.begin():
             u, t = auth(s, key(req))
-            require(t is not None)
+            require(t is not None and (t.scope == "session" or op == "logout"))
             pid = body.get("project_id", "") if op == "member" else ""
             dedupe = body.get("idempotency_key")
             if dedupe and op not in ("users", "backup_status"):
@@ -415,6 +439,18 @@ def control(op: str, req: Request, body: dict):
                             if os.getenv(key_name) == default
                         ]
                     return result
+            elif op == "revoke_skills":
+                user = u.id
+                s.get(User, user, with_for_update=True)
+                s.execute(
+                    update(Token)
+                    .where(
+                        Token.user == user,
+                        Token.scope == "skill",
+                        Token.revoked.is_(None),
+                    )
+                    .values(revoked=now())
+                )
             elif op == "logout":
                 s.add(
                     Event(

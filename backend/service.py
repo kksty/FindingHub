@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from .catalog import catalog
+from .searching import EXTENDED, signals, matches_query, asset_test
 from .references import images
 from .repository import tables
 from .db import Project, Token, User, now, uid, token_hash
@@ -50,13 +51,14 @@ def auth(s, key):
         if not valid_password(s, user, password) or not u or u.disabled:
             raise Error("unauthorized", 401)
         return u, None
-    check(key.startswith("session."), "unauthorized", 401)
+    check(key.startswith(("session.", "skill.")), "unauthorized", 401)
+    skill = key.startswith("skill.")
     t = s.scalar(
         select(Token).where(
-            Token.scope == "session",
+            Token.scope == ("skill" if skill else "session"),
             Token.hash == token_hash(key),
             Token.revoked.is_(None),
-            Token.expires > now(),
+            Token.expires.is_(None) if skill else Token.expires > now(),
         )
     )
     if not t or not (u := s.get(User, t.user)) or u.disabled:
@@ -192,6 +194,7 @@ def find_duplicates(fs, a):
             d["source_ref"].strip() for d in f["discoveries"] if d.get("source_ref")
         }
 
+    features = signals(source)
     sources = refs(source) - {""}
     tags = set(source["tags"]) - {""}
     title = normal(source["title"])
@@ -216,6 +219,10 @@ def find_duplicates(fs, a):
             and title == normal(f["title"])
         ):
             reasons.append("标题相同")
+        other = signals(f)
+        common = [k for k, v in features.items() if v & other[k]]
+        if len(common) >= 2 or "根因" in common or reasons:
+            reasons.extend(k + "相同" for k in common)
         shared = sorted(tags.intersection(f["tags"]))
         if shared:
             reasons.append("共同标签 · " + "、".join(shared[:3]))
@@ -238,6 +245,11 @@ def find_duplicates(fs, a):
 
 
 def check_search_range(model):
+    if model.asset:
+        try:
+            asset_test(model.asset)
+        except ValueError:
+            raise Error("invalid_asset", 400) from None
     if model.start is not None or model.end is not None:
         check(not model.period, "conflicting_range")
     if model.start is not None and model.end is not None:
@@ -284,6 +296,7 @@ def search(p, a, user, counts=None, lead=False):
                     "delivered",
                     "unscheduled",
                     "available",
+                    "writing",
                     "stale",
                     "claimed",
                     "review",
@@ -296,17 +309,22 @@ def search(p, a, user, counts=None, lead=False):
                 0,
             )
         )
+    match = matches_query(a, p["files"]) if any(a.get(k) for k in EXTENDED) else None
     rows = []
     children = {}
-    for child in p["findings"].values():
+    need_sources = any(k in a for k in ("mine", "source_ref", "discovered_by"))
+    for child in p["findings"].values() if need_sources else ():
         if child["merged_into"]:
             children.setdefault(child["merged_into"], []).append(child)
     for f in p["findings"].values():
         if not a.get("include_archived") and (f["archived"] or f["merged_into"]):
             continue
-        ds = f["discoveries"] + [
-            d for child in children.get(f["id"], []) for d in child["discoveries"]
-        ]
+        ds = (
+            f["discoveries"]
+            + [d for child in children.get(f["id"], []) for d in child["discoveries"]]
+            if need_sources
+            else ()
+        )
         status = by_finding.get(f["id"], "unscheduled")
         if a.get("mine") and (
             status != "unscheduled"
@@ -324,11 +342,17 @@ def search(p, a, user, counts=None, lead=False):
             continue
         if tags and not tags.issubset(tag.strip() for tag in f["tags"]):
             continue
+        if match and not match(f):
+            continue
         if (
-            a.get("keyword", "").casefold()
-            not in (
-                f["title"] + " " + f.get("content", "") + " " + f["number"]
-            ).casefold()
+            not match
+            and a.get("keyword")
+            and (
+                a["keyword"].casefold()
+                not in (
+                    f["title"] + " " + f.get("content", "") + " " + f["number"]
+                ).casefold()
+            )
         ):
             continue
         if not a.get("start", "") <= f["created_at"] < a.get("end", "~"):
@@ -348,63 +372,71 @@ def search(p, a, user, counts=None, lead=False):
             and f.get("claimed_at")
             and f["claimed_at"] <= cutoff
         )
-        queues = dict(
-            available=writing and not f["assignee"],
-            stale=stale and (lead or f["assignee"] == user),
-            claimed=writing and f["assignee"] == user,
-            review=status == "drafted",
-            duplicate=f["id"] in pending,
-            due=deadline and current <= deadline < soon and not f.get("notified_at"),
-            overdue=deadline and deadline < current and not f.get("notified_at"),
-            retest=f["retest_pending"]
-            if f.get("retest_pending") is not None
-            else "待复测" in f["tags"] and not f["retests"],
-            incomplete=bool(f.get("missing")),
-            pending=status != "delivered",
-            unscheduled=status == "unscheduled",
-        )
-        if counts is not None:
-            counts["unique"] += 1
-            counts["delivered"] += int(status == "delivered")
-            for key, match in queues.items():
-                if key in counts and match:
-                    counts[key] += 1
-            continue
-        if not queues.get(a.get("queue"), not a.get("queue")):
-            continue
-        rows.append(
-            dict(
-                **pack(
-                    f,
-                    "id",
-                    "title",
-                    "number",
-                    "version",
-                    "assignee",
-                    "created_at",
-                    "tags",
-                    "archived",
-                    "merged_into",
-                    "deadline",
-                    "notified_at",
-                ),
-                report_status=status,
-                writing_status=regular.get(f["id"], "unscheduled"),
-                claimed_at=f.get("claimed_at"),
-                stale=stale,
-                attachment_count=len(f["attachment_ids"]),
-                missing_count=len(f.get("missing", [])),
+        if counts is not None or a.get("queue"):
+            queues = dict(
+                available=writing and not f["assignee"],
+                writing=writing and bool(f["assignee"]),
+                delivered=status == "delivered",
+                stale=stale and (lead or f["assignee"] == user),
+                claimed=writing and f["assignee"] == user,
+                review=status == "drafted",
+                duplicate=f["id"] in pending,
+                due=deadline
+                and current <= deadline < soon
+                and not f.get("notified_at"),
+                overdue=deadline and deadline < current and not f.get("notified_at"),
+                retest=f["retest_pending"]
+                if f.get("retest_pending") is not None
+                else "待复测" in f["tags"] and not f["retests"],
+                incomplete=bool(f.get("missing")),
+                pending=status != "delivered",
+                unscheduled=status == "unscheduled",
             )
-        )
-    rows.sort(key=lambda x: (x["created_at"], x["id"]), reverse=a.get("sort") != "asc")
+            if counts is not None:
+                counts["unique"] += 1
+                for key, included in queues.items():
+                    if key in counts and included:
+                        counts[key] += 1
+                continue
+            if not queues.get(a.get("queue"), not a.get("queue")):
+                continue
+        rows.append((f, status, stale))
+    rows.sort(
+        key=lambda x: (x[0]["created_at"], x[0]["id"]), reverse=a.get("sort") != "asc"
+    )
     start = 0
     if "cursor" in a:
-        ids = [x["id"] for x in rows]
-        check(a["cursor"] in ids, "invalid_cursor")
-        start = ids.index(a["cursor"]) + 1
+        start = next(
+            (i + 1 for i, (f, _, _) in enumerate(rows) if f["id"] == a["cursor"]), 0
+        )
+        check(start, "invalid_cursor")
     limit = a.get("limit", 20)
     check(1 <= limit <= 100)
-    page = rows[start : start + limit]
+    page = [
+        dict(
+            **pack(
+                f,
+                "id",
+                "title",
+                "number",
+                "version",
+                "assignee",
+                "created_at",
+                "tags",
+                "archived",
+                "merged_into",
+                "deadline",
+                "notified_at",
+            ),
+            report_status=status,
+            writing_status=regular.get(f["id"], "unscheduled"),
+            claimed_at=f.get("claimed_at"),
+            stale=stale,
+            attachment_count=len(f["attachment_ids"]),
+            missing_count=len(f.get("missing", [])),
+        )
+        for f, status, stale in rows[start : start + limit]
+    ]
     return dict(
         **bounds,
         items=page,

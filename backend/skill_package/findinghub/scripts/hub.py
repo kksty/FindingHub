@@ -1,6 +1,5 @@
 """FindingHub report workspace client. Python 3.10+, standard library only."""
 
-import base64
 import getpass
 import hashlib
 import json
@@ -10,7 +9,6 @@ from pathlib import Path
 import sys
 import tempfile
 import uuid
-from http.cookies import SimpleCookie
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
@@ -99,18 +97,22 @@ def login():
     print(f"平台 {ORIGIN}  账号 {USER}", file=sys.stderr)
     require(sys.stdin.isatty(), "请在自己的交互终端中登录")
     password = getpass.getpass("平台密码（不回显）: ")
+    previous = {}
+    if CACHE.is_file():
+        try:
+            previous = credentials()
+        except (SystemExit, ValueError):
+            # A fresh login also replaces legacy or unreadable local credentials.
+            pass
+    with request(
+        "/api/v1/skill/login", previous, dict(username=USER, password=password)
+    ) as resp:
+        result = json.load(resp)
+    require(result["user"] == USER, "登录账号不符")
+    data = result["credential"].encode()
+    require(data.startswith(b"skill."), "请先升级平台服务")
     if WINDOWS:
-        auth = "Basic " + base64.b64encode((USER + ":" + password).encode()).decode()
-        with request(
-            "/api/v1/findings/get_context", {"Authorization": auth}, {}
-        ) as resp:
-            require(json.load(resp)["user"] == USER, "登录账号不符")
-        data = protect(auth.encode())
-    else:
-        with request(
-            "/api/v1/login", {}, dict(username=USER, password=password)
-        ) as resp:
-            data = SimpleCookie(resp.headers["Set-Cookie"])["hub"].value.encode()
+        data = protect(data)
     CACHE.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=CACHE.parent, delete=False) as tmp:
         tmp.write(data)
@@ -125,7 +127,8 @@ def credentials():
     )
     data = CACHE.read_bytes()
     if WINDOWS:
-        return {"Authorization": protect(data, True).decode()}
+        data = protect(data, True)
+    require(data.startswith(b"skill."), "请运行一次 login，升级为长期登录")
     return {"Cookie": "hub=" + data.decode()}
 
 
@@ -194,13 +197,17 @@ def main(argv):
     if cmd == "login":
         return login()
     if cmd == "logout":
-        if not WINDOWS and CACHE.exists():
+        if CACHE.exists():
             try:
                 with request("/api/v1/control/logout", credentials(), {}):
                     pass
+            except SystemExit as exc:
+                print(
+                    f"已清除本机登录，未确认服务端撤销。可在网页设置中撤销全部 Skill 登录。{exc}",
+                    file=sys.stderr,
+                )
             finally:
                 CACHE.unlink(missing_ok=True)
-        CACHE.unlink(missing_ok=True)
         return {"logout": "ok"}
     if cmd == "status":
         return {

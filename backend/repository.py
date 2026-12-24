@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     select,
     func,
+    tuple_,
     delete,
     insert,
     update,
@@ -173,6 +174,75 @@ def sync(db, p, old, indexed=True):
     return header
 
 
+def contribution_count(db, pid):
+    t = tables["discoveries"]
+    return db.scalar(select(func.count()).select_from(t).where(t.c.project_id == pid))
+
+
+def matching_documents(pid, term):
+    return select(documents.c.key).where(
+        documents.c.project_id == pid,
+        documents.c.body.contains(term.casefold(), autoescape=True),
+    )
+
+
+def page_keys(db, pid, args):
+    """Page by the same (created_at, id) ordering as service.search."""
+    t = tables["findings"].c
+    created = t.payload["created_at"].as_string()
+    q = select(t.key).where(t.project_id == pid)
+    if not args.get("include_archived"):
+        q = q.where(
+            t.payload["archived"].as_string().is_(None),
+            t.payload["merged_into"].as_string().is_(None),
+        )
+    if term := args.get("keyword"):
+        q = q.where(t.key.in_(matching_documents(pid, term)))
+    total = db.scalar(q.with_only_columns(func.count()).select_from(tables["findings"]))
+    asc = args.get("sort") == "asc"
+    if "cursor" in args:
+        cursor = args["cursor"]
+        stamp = db.scalar(q.with_only_columns(created).where(t.key == cursor))
+        if stamp is None:
+            return None
+        order = tuple_(created, t.key)
+        q = q.where(order > (stamp, cursor) if asc else order < (stamp, cursor))
+    q = q.order_by(created, t.key) if asc else q.order_by(created.desc(), t.key.desc())
+    limit = args.get("limit", 20)
+    keys = list(db.scalars(q.limit(limit + 1)))
+    return keys[:limit], total, keys[limit - 1] if len(keys) > limit else None
+
+
+def detail_filter(name, t, pid, fid, p):
+    # Include both directions so the latest decision on each pair still wins.
+    if name == "findings":
+        r = tables["relations"].c
+        return (
+            (t.key == fid)
+            | (t.payload["merged_into"].as_string() == fid)
+            | t.key.in_(select(r.key).where(r.project_id == pid, r.parent == fid))
+            | t.key.in_(select(r.parent).where(r.project_id == pid, r.key == fid))
+        )
+    if name == "relations":
+        return (t.parent == fid) | (t.key == fid)
+    if name == "discoveries":
+        return t.parent.in_(
+            [fid] + [k for k, f in p["findings"].items() if f["merged_into"] == fid]
+        )
+    if name in children:
+        return t.parent == fid
+    if name == "attachments":
+        return t.key.in_(p["findings"].get(fid, {}).get("attachment_ids", []))
+    if name == "reports":
+        items = tables["report_items"].c
+        return t.key.in_(
+            select(items.parent).where(items.project_id == pid, items.key == fid)
+        )
+    if name == "report_items":
+        return t.key == fid
+    return True
+
+
 def load(
     db,
     header,
@@ -185,16 +255,18 @@ def load(
     skip_jobs=False,
     report_list=False,
     report_id=None,
+    detail_id=None,
+    page_ids=None,
+    skip=(),
+    statistics=False,
+    extended=False,
 ):
     p = {**header, "members": {}, **{k: {} for k in collections.values()}}
-    matched = None
-    if term:
-        matched = select(documents.c.key).where(
-            documents.c.project_id == header["id"],
-            documents.c.body.contains(term.casefold(), autoescape=True),
-        )
+    matched = matching_documents(header["id"], term) if term else None
     original = {}
     for name, t in tables.items():
+        if name in skip:
+            continue
         if report_list or report_id is not None:
             if name not in ("memberships", "reports", "report_items"):
                 continue
@@ -206,7 +278,10 @@ def load(
             continue
         if files_only and name not in ["memberships", "attachments"]:
             continue
-        if summary and name in ["revisions", "attachments", "export_jobs"]:
+        if summary and (
+            name in ["revisions", "export_jobs"]
+            or (name == "attachments" and not extended)
+        ):
             continue
         payload = t.c.payload
         if summary and db.dialect.name == "postgresql":
@@ -216,14 +291,23 @@ def load(
                 if report_list
                 else "purpose cancelled",
                 "report_items": "finding_id status",
+                "attachments": "path",
                 "discoveries": "source_ref submitted_by discovered_by",
                 "relations": "relation target_id time",
                 "retests": "time",
             }
+            if statistics:
+                fields["findings"] = (
+                    "id assignee claimed_at created_at tags archived merged_into deadline notified_at retest_pending missing"
+                )
             if name in fields:
                 keys = fields[name].split()
-                if name == "findings" and keyword:
+                if name == "findings" and keyword and not extended:
                     keys.append("content")
+                if extended and name == "findings":
+                    keys.extend(["content", "metadata"])
+                if extended and name == "discoveries":
+                    keys.extend(["content", "attachment_ids"])
                 pairs = [x for k in keys for x in (k, t.c.payload[k])]
                 if report_list and name == "reports":
                     pairs.extend(["created_at", t.c.payload["history"][0]["time"]])
@@ -233,6 +317,20 @@ def load(
             .where(t.c.project_id == header["id"])
             .order_by(t.c.position)
         )
+        if detail_id is not None:
+            q = q.where(detail_filter(name, t.c, header["id"], detail_id, p))
+        if page_ids is not None:
+            if name in ("findings", "report_items"):
+                q = q.where(t.c.key.in_(page_ids))
+            if name == "reports":
+                items = tables["report_items"].c
+                q = q.where(
+                    t.c.key.in_(
+                        select(items.parent).where(
+                            items.project_id == header["id"], items.key.in_(page_ids)
+                        )
+                    )
+                )
         if report_id is not None:
             if name == "reports":
                 q = q.where(t.c.key == report_id)
@@ -268,7 +366,8 @@ def load(
             q = q.where(t.c.key == job_id)
         for r in db.execute(q):
             value = r.payload
-            original[name, r.parent, r.key] = (r.position, value)
+            if not summary and detail_id is None:
+                original[name, r.parent, r.key] = (r.position, value)
             if name == "memberships":
                 p["members"][r.key] = "admin" if r.key == "admin" else "member"
             elif name in collections:
@@ -290,7 +389,7 @@ def load(
 def fetch(s, row, **kw):
     p, original = load(s.connection(), row.data, **kw)
     row.original = original
-    return deepcopy(p) if not kw.get("summary") else p
+    return p if kw.get("summary") or kw.get("detail_id") is not None else deepcopy(p)
 
 
 def save(s, row, p):

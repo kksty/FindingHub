@@ -13,11 +13,6 @@ export default defineConfig({
               priority: 20,
             },
             {
-              name: "tables",
-              test: /element-plus[\\/]es[\\/]components[\\/]table/,
-              priority: 15,
-            },
-            {
               name: "controls",
               test: /element-plus[\\/]es[\\/]components[\\/](select|input|checkbox|tabs|button|dialog|drawer|tooltip|popper|overlay)/,
               priority: 10,

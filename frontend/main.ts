@@ -17,12 +17,25 @@ import {
   ElProgress,
   ElSelect,
   ElTabPane,
-  ElTable,
-  ElTableColumn,
   ElTabs,
   ElTag,
 } from "element-plus";
-import "element-plus/dist/index.css";
+import "element-plus/es/components/alert/style/css";
+import "element-plus/es/components/button/style/css";
+import "element-plus/es/components/checkbox/style/css";
+import "element-plus/es/components/collapse/style/css";
+import "element-plus/es/components/dialog/style/css";
+import "element-plus/es/components/drawer/style/css";
+import "element-plus/es/components/empty/style/css";
+import "element-plus/es/components/icon/style/css";
+import "element-plus/es/components/input/style/css";
+import "element-plus/es/components/input-number/style/css";
+import "element-plus/es/components/loading/style/css";
+import "element-plus/es/components/message/style/css";
+import "element-plus/es/components/progress/style/css";
+import "element-plus/es/components/select/style/css";
+import "element-plus/es/components/tabs/style/css";
+import "element-plus/es/components/tag/style/css";
 import App from "./App.vue";
 const app = createApp(App);
 for (const component of [
@@ -41,8 +54,6 @@ for (const component of [
   ElProgress,
   ElSelect,
   ElTabPane,
-  ElTable,
-  ElTableColumn,
   ElTabs,
   ElTag,
 ])
@@ -51,9 +62,10 @@ app.use(ElLoading);
 app.component(
   "ElDatePicker",
   defineAsyncComponent(() =>
-    import("element-plus/es/components/date-picker/index").then(
-      (x) => x.ElDatePicker,
-    ),
+    Promise.all([
+      import("element-plus/es/components/date-picker/index"),
+      import("element-plus/es/components/date-picker/style/css"),
+    ]).then(([x]) => x.ElDatePicker),
   ),
 );
 app.config.errorHandler = (e: any) => ElMessage.error(e.message || "操作失败");

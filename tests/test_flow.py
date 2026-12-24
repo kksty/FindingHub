@@ -188,6 +188,9 @@ def test_story(hub, tmp_path):
     assert info["status"] == "ready", info
     assert c.get(info["url"], headers=headers(other)).status_code == 403
     z = zipfile.ZipFile(io.BytesIO(c.get(info["url"], headers=headers(a)).content))
+    assert (
+        api("search_findings", keyword="插图/示例 1.png", full_text=True)["total"] == 5
+    )
     assert not api("search_findings", keyword="local-private-")["total"]
     assert all(b"local-private-" not in z.read(name) for name in z.namelist())
     assert "local-private-" not in str(api("get_activity"))
@@ -320,7 +323,8 @@ def test_browser(hub, tmp_path):
         page.get_by_role("button", name="登录", exact=True).click()
         page.get_by_text("跨入口更新", exact=True).first.wait_for()
         page.get_by_label(cross["number"], exact=True).check()
-        page.get_by_text("复制给 Agent", exact=True).click()
+        page.get_by_role("button", name="更多操作", exact=True).click()
+        page.get_by_role("button", name="预览资料清单").click()
         import json
 
         raw = page.get_by_label("资料清单", exact=True).input_value()
@@ -328,7 +332,8 @@ def test_browser(hub, tmp_path):
         assert "跨入口更新" not in raw and web not in raw
         assert handoff["arguments"]["expected_versions"] == {cross["id"]: 2}
         page.keyboard.press("Escape")
-        page.get_by_text("清空", exact=True).first.click()
+        page.get_by_role("button", name="清除选择").click()
+        assert not page.get_by_label(cross["number"], exact=True).is_checked()
         page.get_by_role("button", name="登记漏洞").click()
         page.get_by_placeholder("标题（可选）").fill("虚构资料")
         page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
@@ -392,16 +397,16 @@ def test_browser(hub, tmp_path):
         page.keyboard.press("Escape")
         page.locator(".el-dialog:visible").wait_for(state="hidden")
         page.locator("nav button").nth(1).click()
-        current = page.locator(".el-table__row").filter(has_text="纯标题示例")
+        current = page.locator(".records .record").filter(has_text="纯标题示例")
         current.get_by_role("button", name="领取", exact=True).click()
         current.get_by_text("已领取", exact=True).wait_for()
         current.locator('input[type="checkbox"]').check()
-        page.get_by_role("button", name="登记已写", exact=True).click()
+        page.get_by_role("button", name="登记报告已写完", exact=True).click()
         page.get_by_placeholder("报告成品名称").fill("本地成品")
         page.get_by_role("button", name="确认登记已写报告").click()
         current.get_by_text("已写", exact=True).wait_for()
         records = [api("create_finding", title=f"分页示例{i:02}") for i in range(21)]
-        query = page.get_by_placeholder("按编号、标题、正文搜索")
+        query = page.get_by_placeholder("搜索编号、标题或正文")
         query.fill("分页示例")
         query.press("Enter")
         page.get_by_text("分页示例20", exact=True).wait_for()
@@ -423,7 +428,8 @@ def test_browser(hub, tmp_path):
         page.get_by_label(records[20]["number"], exact=True).check()
         page.get_by_role("button", name="下一页").click()
         page.get_by_label(records[0]["number"], exact=True).check()
-        page.locator("summary").filter(has_text="手动安排报告").click()
+        page.get_by_text("其他页 1 条", exact=False).wait_for()
+        page.get_by_role("button", name="更多操作", exact=True).click()
         page.get_by_role("button", name="新建批次").click()
         page.get_by_placeholder("批次名称", exact=True).fill("跨页组批")
         page.get_by_role("button", name="确认组批").click()
@@ -763,7 +769,7 @@ def test_web_team(hub, tmp_path):
             page.get_by_placeholder("账号", exact=True).fill(name)
             page.get_by_placeholder("平台密码").fill(password)
             page.get_by_role("button", name="登录", exact=True).click()
-            page.locator("nav").wait_for()
+            page.get_by_role("navigation", name="项目工作空间").wait_for()
             return page
 
         page = login("admin", test_password)
@@ -771,20 +777,33 @@ def test_web_team(hub, tmp_path):
         name = "研发中心" + uid()[:4]
         page.get_by_placeholder("项目名称").fill(name)
         page.get_by_text("创建项目", exact=True).click()
-        page.get_by_text("登记漏洞").wait_for()
+        page.get_by_role("button", name="登记漏洞", exact=True).wait_for()
+        page.get_by_role("button", name="到漏洞池查看每一步").click()
+        page.locator(".walkthrough").wait_for()
+        page.get_by_role("button", name="新手指南").click()
+        page.locator(".stages .writing").click()
+        page.locator(".no-results").wait_for()
         page.locator("nav button").last.click()
         page.get_by_role("tab", name="自动备份").click()
         page.get_by_text("启用定期备份").wait_for()
         page.get_by_role("button", name="保存计划").click()
         page.get_by_text("已保存备份计划").wait_for()
-        page.get_by_role("button", name="设为默认项目").click()
-        page.get_by_role("button", name="已设为默认项目").wait_for()
+        assert not page.get_by_role("tab", name="项目成员").count()
+        assert not page.locator("aside .el-select").count()
+        page.get_by_text("全平台备份", exact=True).wait_for()
         page.get_by_role("tab", name="用户管理").click()
         page.get_by_text("新建用户", exact=True).first.click()
         page.get_by_placeholder("用户账号").fill(username)
         page.get_by_placeholder("新密码，至少 8 位").fill(pw)
         page.get_by_text("保存账号").click()
         page.get_by_text(username, exact=True).first.wait_for()
+        page.get_by_role("button", name="返回工作空间").click()
+        page.get_by_role("button", name="项目设置").click()
+        assert not page.get_by_role("tab", name="自动备份").count()
+        page.get_by_role("button", name="设为默认项目").click()
+        page.get_by_role("button", name="已设为默认项目").wait_for()
+        page.get_by_role("tab", name="项目时区").click()
+        page.get_by_text("中国标准时间", exact=False).first.wait_for()
         page.get_by_role("tab", name="项目成员").click()
         page.locator(".team .el-select__input:visible").first.click()
         page.locator(".el-select-dropdown__item").filter(has_text=username).last.click()
@@ -796,14 +815,19 @@ def test_web_team(hub, tmp_path):
         second.get_by_placeholder("只提交已选片段").fill("example")
         second.get_by_text("保存记录").click()
         second.get_by_text("订单资料复核", exact=True).first.wait_for()
+        second.get_by_role("button", name="筛选").first.click()
+        second.get_by_placeholder("词一，词二").first.fill("订单资料复核，example")
+        second.get_by_role("button", name="搜索全部可见项目").click()
+        second.locator(".global-result").filter(has_text="订单资料复核").click()
+        second.get_by_role("button", name="对比其他记录").wait_for()
         page.locator("nav button").first.click()
         page.get_by_text("订单资料复核", exact=True).first.wait_for()
-        page.locator(".el-table").get_by_text("待领取", exact=True).first.wait_for()
-        record = page.locator(".el-table__row").filter(has_text="订单资料复核")
+        page.locator(".records").get_by_text("待领取", exact=True).first.wait_for()
+        record = page.locator(".records .record").filter(has_text="订单资料复核")
         record.get_by_role("button", name="领取", exact=True).click()
         record.get_by_text("已领取", exact=True).wait_for()
         record.locator('input[type="checkbox"]').check()
-        page.get_by_role("button", name="转交", exact=True).click()
+        page.get_by_role("button", name="转交给成员", exact=True).click()
         page.locator(".el-dialog:visible .el-select__input").click()
         page.locator(".el-select-dropdown__item:visible").filter(
             has_text=username
@@ -812,7 +836,7 @@ def test_web_team(hub, tmp_path):
         page.get_by_role("button", name="确认转交给成员").click()
         record.get_by_text(username, exact=True).wait_for()
         record.locator('input[type="checkbox"]').check()
-        page.get_by_role("button", name="管理员回收").click()
+        page.get_by_role("button", name="回收至漏洞池").click()
         page.get_by_placeholder("归还理由", exact=False).fill("调整安排")
         page.get_by_role("button", name="确认归还或回收").click()
         record.get_by_text("待领取", exact=True).wait_for()
@@ -1249,6 +1273,7 @@ def test_mcp_config_download(hub, tmp_path):
                 == http_url
             )
             skill = z.read(".agents/skills/findinghub/SKILL.md").decode()
+            assert "find_duplicates" in skill and "merge_findings" in skill
             assert "批次对话与提醒" in skill and "confirm=true" in skill
         page.get_by_role("button", name="MCP 配置", exact=True).click()
         field = page.get_by_placeholder("再次输入平台密码")
@@ -1450,6 +1475,12 @@ def test_workspace_skill(hub, tmp_path):
         "create_finding",
         body=dict(content="fixture", attachment_ids=[aid], idempotency_key=uid()),
     )["id"]
+    matches = run(
+        "call", "search_all_findings", body=dict(keyword="evidence.txt", full_text=True)
+    )
+    assert any(
+        item["id"] == fid and item["project_id"] == second for item in matches["items"]
+    )
     assert other("call", "check_evidence", body=dict(finding_ids=[fid]))["ready"]
     other("download", aid, "../escape.txt", fail=True)
     other("download", aid, "download.txt")
@@ -1763,3 +1794,211 @@ def test_stale_claim_scope():
     assert not stale("other")
     f["claimed_at"] = now()
     assert not stale("writer")
+
+
+def test_paged_search_matches_filtered_search(hub):
+    *_, api = hub
+    term = "分页对照%_"
+    rows = api(
+        "batch_create_findings",
+        items=[dict(title=term + str(i)) for i in range(5)],
+    )["items"]
+    api("archive_finding", finding_id=rows[2]["id"], expected_version=1)
+    for order in ("asc", "desc"):
+        for archived in (False, True):
+            filters = dict(keyword=term, include_archived=archived, sort=order, limit=2)
+            found = []
+            while True:
+                page = api("search_findings", **filters)
+                reference = api("search_findings", tags=[], **filters)
+                for key in ("items", "next_cursor", "total"):
+                    assert page[key] == reference[key]
+                found.extend(item["id"] for item in page["items"])
+                if not page["next_cursor"]:
+                    break
+                filters["cursor"] = page["next_cursor"]
+            expected = [r["id"] for i, r in enumerate(rows) if archived or i != 2]
+            assert sorted(found) == sorted(expected)
+    api("search_findings", code=400, keyword=term, cursor=rows[2]["id"])
+    api("search_findings", code=400, keyword=term, limit=0)
+
+
+def test_skill_credential_lifetime_and_revocation(hub, monkeypatch):
+    from backend.db import Token, token_hash
+    from sqlalchemy import select
+
+    monkeypatch.setenv("ADMIN_PASSWORD", test_password)
+    c, users, keys, web, pid, api = hub
+    name = uid()
+
+    def control(op, key, **args):
+        return c.post("/api/v1/control/" + op, headers=headers(key), json=args)
+
+    assert control("create_user", web, user=name, password=test_password).is_success
+
+    def issue(previous=""):
+        response = c.post(
+            "/api/v1/skill/login",
+            headers=headers(previous),
+            json={"username": name, "password": test_password},
+        )
+        assert response.headers["cache-control"] == "no-store"
+        assert "set-cookie" not in response.headers
+        return response.json()["credential"]
+
+    def status(key):
+        return c.post(
+            "/api/v1/findings/get_context", headers=headers(key), json={}
+        ).status_code
+
+    first = issue()
+    with Session(engine) as s:
+        record = s.scalar(select(Token).where(Token.hash == token_hash(first)))
+        assert record.scope == "skill" and record.expires is None
+        assert s.scalar(select(Token).where(Token.hash == token_hash(web))).expires
+    assert status(first) == 200
+    assert control("users", first).status_code == 403
+    assert control("revoke_skills", first).status_code == 403
+    second = issue(first)
+    assert status(first) == 401 and status(second) == 200
+    third = issue()
+    assert control("logout", second).is_success
+    assert status(second) == 401 and status(third) == 200
+    browser = c.post(
+        "/api/v1/login", json=dict(username=name, password=test_password)
+    ).cookies["hub"]
+    assert control("revoke_skills", browser).is_success
+    assert status(third) == 401 and status(browser) == 200
+    fourth = issue()
+    assert control("reset_password", web, user=name, password=uid()).is_success
+    assert status(fourth) == status(browser) == 401
+
+
+def test_pool_progress_counts(hub):
+    *_, api = hub
+    stats = api("get_statistics")
+    stages = ("available", "writing", "review", "delivered")
+    for stage in stages:
+        assert api("search_findings", queue=stage)["total"] == stats[stage]
+    assert sum(stats[k] for k in stages) == stats["unique"]
+
+
+def test_extended_search_and_timezone(hub):
+    c, users, keys, web, pid, api = hub
+    assert api("get_project")["timezone"] == "Asia/Shanghai"
+    term = uid()
+    x = api(
+        "create_finding",
+        title=term,
+        content="文档 192.0.2.10:8443 https://demo.example.org/orders?ref=one",
+        metadata={
+            "nested": {"marker": "文件样例"},
+            "root_cause": "字段缺失",
+            "type": "数据校验",
+        },
+    )["id"]
+    api(
+        "add_discovery",
+        finding_id=x,
+        expected_version=1,
+        content="原始材料独有",
+        source_ref="外部文档",
+    )
+    y = api(
+        "create_finding",
+        title="其他标题",
+        content="https://demo.example.org/orders?ref=two",
+        metadata={"根因": "字段缺失", "类型": "数据校验"},
+    )["id"]
+    candidates = api("find_duplicates", finding_id=x)
+    assert candidates["items"][0]["id"] == y
+    assert set(candidates["items"][0]["reasons"]) >= {
+        "资产相同",
+        "接口相同",
+        "参数相同",
+        "根因相同",
+        "漏洞类型相同",
+    }
+
+    def hits(**kw):
+        return api("search_findings", **kw)["total"]
+
+    assert hits(keyword=term, asset="192.0.2.1") == 0
+    assert hits(keyword=term, asset="192.0.2.10", port=8443) == 1
+    assert hits(keyword=term, asset="192.0.2.0/24", port=443) == 0
+    assert (
+        hits(
+            keyword=term,
+            asset="192.0.2.0/24",
+            all_terms=["原始材料独有", "文件样例"],
+            any_terms=["外部文档", "abc"],
+        )
+        == 1
+    )
+    assert not hits(keyword=term, exclude_terms=["文件样例"])
+    assert hits(asset="*.example.org", any_terms=[term]) == 1
+    assert hits(asset="demo.example.org", keyword=term) == 1
+    assert not hits(asset="example.org", keyword=term)
+    assert hits(keyword="原始材料独有", full_text=True) == 1
+    api("search_findings", code=400, asset="192.0.2.999")
+    api("search_findings", code=422, port=65536)
+
+    def call(n, **kw):
+        group = "projects" if n.endswith("_project") else "findings"
+        r = c.post("/api/v1/" + group + "/" + n, headers=headers(web), json=kw)
+        assert r.is_success, r.text
+        return r.json()
+
+    r = c.post(
+        "/api/v1/projects/create_project",
+        headers=headers(web),
+        json=dict(name="其他台账", timezone="Europe/London", idempotency_key=uid()),
+    )
+    other = r.json()["id"]
+    assert call("get_project", project_id=other)["timezone"] == "Europe/London"
+    call(
+        "update_project",
+        project_id=other,
+        timezone="Asia/Shanghai",
+        expected_version=1,
+        idempotency_key=uid(),
+    )
+    assert call("get_project", project_id=other)["timezone"] == "Asia/Shanghai"
+    call("create_finding", project_id=other, title=term, idempotency_key=uid())
+    invalid = c.post(
+        "/api/v1/findings/search_all_findings",
+        headers=headers(web),
+        json=dict(cursor=""),
+    )
+    assert invalid.status_code == 400 and invalid.json()["code"] == "invalid_cursor"
+    first = call("search_all_findings", keyword=term, limit=1)
+    second = call(
+        "search_all_findings", keyword=term, limit=1, cursor=first["next_cursor"]
+    )
+    assert first["total"] == second["total"] == 2
+    assert {first["items"][0]["project_id"], second["items"][0]["project_id"]} == {
+        pid,
+        other,
+    }
+    assert not second["next_cursor"]
+    member = asyncio.run(remote(keys[1], "search_all_findings", keyword=term))
+    assert member["total"] == 1 and member["items"][0]["project_id"] == pid
+    assert not asyncio.run(remote(keys[2], "search_all_findings", keyword=term))[
+        "total"
+    ]
+
+
+def test_asset_boundaries():
+    from backend.searching import matches_query
+
+    def match(text, **kwargs):
+        return matches_query(kwargs, {})(
+            dict(title=text, number="F-00001", attachment_ids=[], discoveries=[])
+        )
+
+    assert match("192.0.2.1.", asset="192.0.2.1")
+    assert match("https://[2001:db8::1]:443", asset="2001:db8::/64", port=443)
+    assert match("https://STORE.EXAMPLE.ORG:443", asset="*.example.org", port=443)
+    assert not match("文档编号:443", port=443)
+    assert not match("https://example.org:4430", port=443)
+    assert not match("unrelated-example.org", asset="example.org")

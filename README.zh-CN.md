@@ -9,13 +9,15 @@
 
 数据库名 postgres，容器内地址 db:5432。默认不映射数据库端口。默认密码仅限本机开发。团队部署前，请将 .env.example 复制为 .env（已有文件直接编辑），为两项设置不同的强密码。包含 $ 或 # 的值请使用单引号。保存后执行 `docker compose up -d --wait`，已有数据库也会同步密码，无需删除卷。不要提交 .env。
 
-使用账号密码登录。Web 会话有效期 12 小时。管理员在「设置 → 用户管理」创建账号，在「项目成员」添加或移除成员。项目内成员统一读写。原有只读成员升级后也能写入，升级前请核对成员列表。以前仅凭令牌使用的账号需要管理员重置密码。只有内置 admin 可授予或收回管理员权限。其他管理员可以访问所有项目、管理普通账号和安排备份。密码、权限变更或停用将结束该用户的现有会话。
+使用账号密码登录。Web 会话有效期 12 小时。管理员在「平台设置 → 用户管理」创建账号，在「项目设置 → 项目成员」添加或移除成员。项目内成员统一读写。原有只读成员升级后也能写入，升级前请核对成员列表。以前仅凭令牌使用的账号需要管理员重置密码。只有内置 admin 可授予或收回管理员权限。其他管理员可以访问所有项目、管理普通账号和安排备份。密码、权限变更或停用将结束该用户的现有会话。
 
 ## 首选项目级 Skill
 
-进入「设置 → Agent 接入」，下载项目级 Skill，将压缩包里的 .agents 目录解压到独立的 DSH 报告工作区。在报告目录运行 `python .agents/skills/findinghub/scripts/hub.py login`，在终端输入密码。新建报告会话，说「Hub 帮助」即可查看[使用指南与对话示例](backend/skill_package/findinghub/references/guide.md)。也可以直接问「列出我能访问的 Hub 项目」。一个工作区可以使用同一账号的所有授权项目。代码工作区无需安装，也无需全局 MCP。参见[安装步骤、项目边界与登录说明](README.md#项目级-skill)。
+进入「平台设置 → Agent 接入」，下载项目级 Skill，将压缩包里的 .agents 目录解压到独立的 DSH 报告工作区。在报告目录运行 `python .agents/skills/findinghub/scripts/hub.py login`，仅首次在终端输入密码，升级旧版后需重新登录一次。Skill 授权无固定到期时间，可在「平台设置 → Agent 接入」撤销。不要将密码发到对话中。新建报告会话，说「Hub 帮助」即可查看[使用指南与对话示例](backend/skill_package/findinghub/references/guide.md)。也可以直接问「列出我能访问的 Hub 项目」。一个工作区可以使用同一账号的所有授权项目。代码工作区无需安装，也无需全局 MCP。参见[安装步骤、项目边界与登录说明](README.md#项目级-skill)。
 
 ## 漏洞写作流程
+
+打开「漏洞池 → 新手指南」查看具体步骤。顶部的「待领取」「已领取」「已写待交付」「已交付」展示全项目常规报告进度，点击即可查看对应记录。下方的「我领取的未写项」「疑似重复」「待复测」等是可以重叠的筛选条件。
 
 在「漏洞池」填写标题、正文或上传附件，任选一项即可。证据可选。来源、通报与复测默认折叠，不要求填写风险等级。在「待领取」选择漏洞，写完由 Agent 自动登记一份报告记录，无需手动建批次。未写项留在「我领取的未写项」，可归还或转交，管理员可说明理由批量回收。满 7 天未写时提示，不自动归还。实际交给客户后直接登记「已交付」，无需单独登记审核。已写条目刷新版本必须主动操作。参见[批次对话和提醒示例](README.md#agent-如何登记写作进度)。
 
@@ -27,7 +29,7 @@
 
 业务 MCP 使用 Streamable HTTP，地址为 `http://127.0.0.1:18766/mcp`。客户端通过 HTTP Basic 提交 UTF-8 账号密码，填写 X-Client 区分客户端。Base64 不提供加密，支持 HTTP 和 HTTPS，远程推荐 HTTPS，HTTP 仅用于可信网络，禁止记录请求头、正文和传输 URL。[Cordis 示例](examples/findinghub.cordis.yml) 使用 FINDINGHUB_USERNAME 和 FINDINGHUB_PASSWORD。管理操作见[本地管理 MCP](docs/CONTROL.md)。
 
-在「设置 → 设为默认项目」保存个人偏好。Agent 可以创建项目，长期使用时先取 get_context.default_project_id，后续业务请求仍需传 project_id。写报告前用 check_evidence 检查固定批次或选中的漏洞。
+在「项目设置 → 设为默认项目」保存个人偏好。Agent 可以创建项目，长期使用时先取 get_context.default_project_id，后续业务请求仍需传 project_id。写报告前用 check_evidence 检查固定批次或选中的漏洞。
 
 1. 调用 get_context、list_projects 确认身份与项目。使用 search_findings 按 source_ref 查重。
 2. 本地拆分混合资料。只上传授权片段。参考[虚构记录](examples/fixture.json)，补充 project_id 和唯一 idempotency_key 后调用 create_finding。

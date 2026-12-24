@@ -1,6 +1,7 @@
 from .db import digest
+from .searching import EXTENDED
 from .imports import manage_import, evidence
-from .repository import preferences
+from .repository import preferences, page_keys, contribution_count
 from sqlalchemy import delete, insert
 from backend.db import Event, Receipt, engine, Session, User
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -31,6 +32,57 @@ from .service import (
 )
 from .workflow import report, transfer
 from .views import manage
+
+
+def search_all(s, user, args, lead):
+    """Use the same project authorization, filters and local calendar as single-project search."""
+    limit = args.get("limit", 20)
+    check(1 <= limit <= 100)
+    params = {k: v for k, v in args.items() if k not in ("limit", "cursor")}
+    cursor = args.get("cursor")
+    check(cursor != "", "invalid_cursor")
+    items = []
+    total = 0
+    more = False
+    for header, _ in sorted(mine(s, user), key=lambda pair: pair[0]["id"]):
+        pid = header["id"]
+        row = project(s, pid, user, False)
+        extended = any(params.get(k) for k in EXTENDED)
+        p = fetch(
+            s, row, summary=True, extended=extended, keyword=bool(params.get("keyword"))
+        )
+        current = cursor and cursor.startswith(pid + "/")
+        remaining = limit - len(items)
+        options = {**params, "limit": max(1, remaining)}
+        if current:
+            options["cursor"] = cursor[len(pid) + 1 :]
+        result = search(p, options, user, lead=lead)
+        total += result["total"]
+        if cursor and not current:
+            continue
+        cursor = None
+        if not remaining:
+            more = more or bool(result["total"])
+            continue
+        items.extend(
+            dict(
+                f,
+                project_id=pid,
+                project_name=p["name"],
+                project_archived=p["archived"],
+                timezone=p["timezone"],
+            )
+            for f in result["items"]
+        )
+        more = bool(result["next_cursor"])
+    check(cursor is None, "invalid_cursor")
+    return dict(
+        items=items,
+        total=total,
+        next_cursor=items[-1]["project_id"] + "/" + items[-1]["id"]
+        if more and items
+        else None,
+    )
 
 
 def execute(n, args, key, client):
@@ -68,7 +120,7 @@ def _execute(n, args, key, client):
     rid = uid()
     try:
         model = catalog[n](**args)
-        if n == "search_findings":
+        if n in ("search_findings", "search_all_findings"):
             check_search_range(model)
         a = model.model_dump(mode="json", exclude_none=True)
         for k, v in model:
@@ -84,19 +136,47 @@ def _execute(n, args, key, client):
             private_view = n in ("list_views", "save_view", "delete_view")
             if pid:
                 row = project(s, pid, user, write or n == "get_export")
+                page = None
+                skip = {"discoveries"} if n == "get_statistics" else set()
+                term = ""
+                extended = n == "find_duplicates" or (
+                    n == "search_findings" and any(a.get(k) for k in EXTENDED)
+                )
+                if n == "search_findings" and not extended:
+                    discoveries = any(
+                        k in a for k in ("mine", "discovered_by", "source_ref")
+                    )
+                    if not discoveries:
+                        skip.add("discoveries")
+                    if a.get("queue") != "duplicate":
+                        skip.add("relations")
+                    if a.get("queue") != "retest":
+                        skip.add("retests")
+                    if set(a) <= {
+                        "project_id",
+                        "keyword",
+                        "sort",
+                        "limit",
+                        "cursor",
+                        "include_archived",
+                    }:
+                        check(1 <= a.get("limit", 20) <= 100)
+                        page = page_keys(s.connection(), pid, a)
+                        check(page is not None, "invalid_cursor")
+                        a.pop("cursor", None)
+                        a.pop("keyword", None)
+                    elif not discoveries and a.get("queue") != "duplicate":
+                        term = a.pop("keyword", "")
                 p = fetch(
                     s,
                     row,
-                    keyword=n == "find_duplicates"
-                    or (
-                        a.get("queue") == "duplicate"
-                        or any(k in a for k in ("mine", "discovered_by", "source_ref"))
-                    ),
-                    term=a.pop("keyword", "")
-                    if n == "search_findings"
-                    and a.get("queue") != "duplicate"
-                    and not any(k in a for k in ("mine", "discovered_by", "source_ref"))
-                    else "",
+                    skip=skip,
+                    statistics=n == "get_statistics",
+                    page_ids=page[0] if page else None,
+                    detail_id=a["finding_id"] if n == "get_finding" else None,
+                    extended=extended,
+                    keyword=n == "find_duplicates" or bool(a.get("keyword")),
+                    term=term,
                     only_members=private_view
                     or n.endswith("_project")
                     or n
@@ -150,24 +230,38 @@ def _execute(n, args, key, client):
                     check(isinstance(name, str) and name in p["members"])
                     account = s.get(User, name)
                     check(account and not account.disabled, "inactive_member", 409)
-            if n == "get_context":
+            if n == "search_all_findings":
+                out = search_all(s, user, a, u.admin)
+            elif n == "get_context":
+                default = s.scalar(
+                    select(preferences.c.project_id).where(
+                        preferences.c.username == user
+                    )
+                )
+                zone = (
+                    s.scalar(
+                        select(Project.data["timezone"].as_string()).where(
+                            Project.id == default
+                        )
+                    )
+                    if default
+                    else None
+                )
                 out = dict(
                     user=user,
                     name=u.name,
                     admin=u.admin,
-                    default_project_id=s.scalar(
-                        select(preferences.c.project_id).where(
-                            preferences.c.username == user
-                        )
-                    ),
+                    default_project_id=default,
                     max_bytes=maximum,
-                    timezone="UTC",
+                    timezone=zone or "Asia/Shanghai",
                 )
             elif n == "list_projects":
                 out = dict(
                     items=[
                         dict(
-                            **pack(header, "id", "name", "archived", "version"),
+                            **pack(
+                                header, "id", "name", "archived", "version", "timezone"
+                            ),
                             role="admin" if u.admin else "member",
                         )
                         for header, membership in mine(s, user)
@@ -175,12 +269,14 @@ def _execute(n, args, key, client):
                 )
             elif n == "create_project":
                 pid = uid()
+                zone = a.get("timezone", "Asia/Shanghai")
+                ZoneInfo(zone)
                 p = dict(
                     id=pid,
                     name=a["name"],
                     version=1,
                     members={user: "member", "admin": "admin"},
-                    timezone="UTC",
+                    timezone=zone,
                     archived=None,
                     findings={},
                     reports={},
@@ -239,6 +335,8 @@ def _execute(n, args, key, client):
                 out = find_duplicates(p["findings"], a)
             elif n == "search_findings":
                 out = search(p, a, user, lead=lead)
+                if page:
+                    out.update(total=page[1], next_cursor=page[2])
             elif n == "get_statistics":
                 fs = list(p["findings"].values())
                 from datetime import datetime, timedelta
@@ -254,7 +352,7 @@ def _execute(n, args, key, client):
                         trend[day] += 1
                 out = dict(
                     trend=trend,
-                    contributions=sum(len(f["discoveries"]) for f in fs),
+                    contributions=contribution_count(s.connection(), pid),
                     notified=sum(bool(f.get("notified_at")) for f in fs),
                 )
                 search(p, {}, user, counts=out, lead=lead)

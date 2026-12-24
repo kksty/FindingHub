@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, ConfigDict, Field, create_model
 
@@ -13,7 +13,12 @@ def register(name, desc, args="", kind="read"):
         k = k.rstrip("?")
         typ = types.get(k, str)
         fields[k] = (typ, None if optional else ...)
-    if name not in ["get_context", "list_projects", "create_project"]:
+    if name not in [
+        "get_context",
+        "list_projects",
+        "create_project",
+        "search_all_findings",
+    ]:
         fields["project_id"] = (str, ...)
     if kind != "read":
         fields["idempotency_key"] = (str, Field(min_length=1, max_length=150))
@@ -58,6 +63,12 @@ types = {
         list[str],
     ),
     **dict.fromkeys(["deadline", "notified_at", "start", "end"], AwareDatetime),
+    "full_text": bool,
+    "port": Annotated[int, Field(ge=1, le=65535)],
+    **dict.fromkeys(
+        ["all_terms", "any_terms", "exclude_terms"],
+        Annotated[list[str], Field(max_length=32)],
+    ),
     "metadata": dict,
     "filters": dict,
     "period": Literal["month", "week", "today"],
@@ -77,7 +88,11 @@ def write(n, d, a=""):
 register("get_context", "先查本人 ID、时区、限制与默认项目 default_project_id")
 register("list_projects", "返回项目 ID 与角色")
 register("get_project", "读取成员和项目约定")
-write("create_project", "按用户要求新建项目", "name")
+write(
+    "create_project",
+    "按用户要求新建项目，默认 Asia/Shanghai，可指定 IANA 时区",
+    "name timezone?",
+)
 for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢复"]):
     write(
         op + "_project",
@@ -86,14 +101,23 @@ for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢
         if op == "update"
         else "expected_version",
     )
+query_fields = "keyword? full_text? all_terms? any_terms? exclude_terms? asset? port? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?"
+query_help = "keyword 搜编号、标题、正文。full_text=true 扩展到标签、自定义字段、来源、原始贡献、附件路径。all_terms 全含、any_terms 至少一项、exclude_terms 排除，均为字符串数组。asset 支持精确 IP、CIDR、精确域名或 *.example.com，port 为端口数字。组合条件按记录同时满足，自动启用扩展搜索。"
+register(
+    "search_all_findings",
+    query_help
+    + "跨全部授权项目，保留 project_id 和 project_name。按项目分组，组内按时间排序，使用 next_cursor 翻页。含归档项目，默认排除归档和已合并记录。",
+    query_fields,
+)
 register(
     "search_findings",
-    "直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
-    "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?",
+    query_help
+    + "直接领用查 queue=available，全员已领取未写查 writing，已交付查 delivered，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
+    query_fields + " report_id?",
 )
 register(
     "find_duplicates",
-    "查询同项目未关联的候选，按正文、来源、标题和共同标签提供依据，默认20最多100。仅提示，需核对后再关联",
+    "查询同项目未关联的候选，按正文、来源、标题、标签及资产、接口、参数、漏洞类型和根因提供依据，默认20最多100。仅提示，需核对后再关联",
     "finding_id limit?",
 )
 for n, d in [
@@ -268,7 +292,7 @@ def output_schema(name):
         fields += " ready"
     if name == "find_duplicates":
         fields = "items total version"
-    if name == "search_findings":
+    if name in ("search_findings", "search_all_findings"):
         fields = "items total next_cursor start end timezone"
     if name == "save_view":
         fields += " name filters updated_at"
@@ -277,7 +301,7 @@ def output_schema(name):
     if name == "get_context":
         fields = "user name admin default_project_id max_bytes timezone"
     if name == "get_statistics":
-        fields = "unique contributions notified delivered unscheduled available stale claimed review duplicate due retest overdue incomplete trend"
+        fields = "unique contributions notified delivered unscheduled available writing stale claimed review duplicate due retest overdue incomplete trend"
     if name == "get_project" or name in [
         "update_project",
         "archive_project",
@@ -312,7 +336,7 @@ def output_schema(name):
     def datatype(k):
         if (
             k
-            in "total version target_version max_bytes unique contributions notified delivered unscheduled available stale claimed review duplicate due retest overdue incomplete progress".split()
+            in "total version target_version max_bytes unique contributions notified delivered unscheduled available writing stale claimed review duplicate due retest overdue incomplete progress".split()
         ):
             return "integer"
         if k in "admin cancelled deleted ready".split():
