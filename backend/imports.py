@@ -23,8 +23,6 @@ def evidence(p, a):
     for fid, f in records:
         problems = []
         paths = set()
-        if not f.get("content", "").strip():
-            problems.append(dict(code="empty_content"))
         for k in f["attachment_ids"]:
             b = p["files"].get(k)
             if not b or b.get("status") != "complete" or b.get("bound") != fid:
@@ -47,6 +45,8 @@ def evidence(p, a):
         rows.append(
             dict(
                 id=fid,
+                number=p["findings"][fid]["number"],
+                current_version=p["findings"][fid]["version"],
                 version=f["version"],
                 title=f["title"],
                 issues=problems,

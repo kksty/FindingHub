@@ -102,8 +102,11 @@ def _execute(n, args, key, client):
                     in ("prepare_upload", "complete_upload", "prepare_download"),
                     job_id=a.get("export_id") if n == "get_export" else None,
                     skip_jobs=n != "get_export",
+                    report_list=n == "list_reports",
+                    report_id=a.get("report_id") if n == "get_report" else None,
                     summary=n
                     in (
+                        "list_reports",
                         "search_findings",
                         "find_duplicates",
                         "get_statistics",

@@ -50,9 +50,9 @@ const purposes: any = {
 };
 
 const queues = {
-  unscheduled: "未安排写作",
+  unscheduled: "未安排常规写作",
   claimed: "我认领的",
-  review: "已写待交付",
+  review: "常规已写待交付",
   duplicate: "疑似重复",
   due: "通报临期",
   retest: "待复测",
@@ -232,6 +232,8 @@ async function api(n: string, a: any = {}, write = false) {
           already_merged: "该记录已合并，请刷新",
           password_length: "密码长度应为 8 到 256 位",
           invalid_transition: "请先登记已写，退回已安排时请填写理由",
+          locked: "此批次已交付或已取消，请刷新后查看",
+          empty_finding: "请填写标题、正文或添加附件，任选一项即可",
           invalid: "请检查输入内容",
         } as any
       )[data.code] || data.code,
@@ -268,7 +270,29 @@ async function login() {
       "";
   await load();
 }
+let loadId = 0;
+const backupWarning = ref(""),
+  defaultCredentials = ref<string[]>([]);
+async function backupHealth(id: number) {
+  try {
+    const b = await api("control/backup_status");
+    if (id !== loadId) return;
+    defaultCredentials.value = b.default_credentials || [];
+    backupWarning.value =
+      b.state === "failed"
+        ? "最近一次备份失败，请检查自动备份设置"
+        : !b.enabled
+          ? "定期备份已关闭"
+          : b.state !== "running" &&
+              (!b.heartbeat || Date.now() / 1000 - b.heartbeat > 90)
+            ? "备份服务未响应，请检查运行状态"
+            : "";
+  } catch {
+    if (id === loadId) backupWarning.value = "无法读取备份状态";
+  }
+}
 async function load(next = false, searchOnly = false) {
+  const id = ++loadId;
   if (!next) {
     cursor.value = [];
     selected.value = [];
@@ -290,29 +314,90 @@ async function load(next = false, searchOnly = false) {
       }),
   );
   try {
-    if (page.value === 4 && me.value.admin)
-      users.value = (await api("control/users")).items;
-
-    if (!pid.value) return;
-    if (!searchOnly && !next) {
-      project.value = await api("get_project");
-      if (page.value !== 4) {
-        stats.value = await api("get_statistics");
-        reports.value = (await api("list_reports")).items;
-      }
-    }
-    if (page.value >= 3) return;
-    pool.value = await api("search_findings", {
-      ...searchArgs.value,
-      cursor: cursor.value.at(-1),
-    });
+    const currentPage = page.value;
+    if (currentPage === 0 && me.value.admin && !searchOnly && !next)
+      void backupHealth(id);
+    const full = !searchOnly && !next;
+    const [accounts, info, summary, batches, results] = await Promise.all([
+      currentPage === 4 && me.value.admin ? api("control/users") : null,
+      pid.value && full ? api("get_project") : null,
+      pid.value && full && currentPage === 0 ? api("get_statistics") : null,
+      pid.value && full && currentPage !== 4 ? api("list_reports") : null,
+      pid.value && currentPage < 3
+        ? api("search_findings", {
+            ...searchArgs.value,
+            cursor: cursor.value.at(-1),
+          })
+        : null,
+    ]);
+    if (id !== loadId) return;
+    if (accounts) users.value = accounts.items;
+    if (info) project.value = info;
+    if (summary) stats.value = summary;
+    if (batches) reports.value = batches.items;
+    if (results) pool.value = results;
   } catch (e: any) {
-    error.value = e.message;
+    if (id === loadId) error.value = e.message;
   } finally {
-    busy.value = false;
+    if (id === loadId) busy.value = false;
   }
 }
+const batchQuery = ref(""),
+  batchFilter = ref("all");
+function closed(r: any) {
+  return r.cancelled || (r.count > 0 && r.count === r.counts.delivered);
+}
+const openReports = computed(() => reports.value.filter((r) => !closed(r)));
+const visibleReports = computed(() =>
+  reports.value
+    .filter((r) => {
+      const key = batchQuery.value.trim().toLowerCase();
+      if (![r.name, r.owner].some((v) => v.toLowerCase().includes(key)))
+        return false;
+      switch (batchFilter.value) {
+        case "open":
+          return !closed(r);
+        case "mine":
+          return !closed(r) && r.owner === me.value.user;
+        case "planned":
+          return !r.cancelled && r.counts.planned > 0;
+        case "drafted":
+          return !r.cancelled && r.counts.drafted > 0;
+        case "closed":
+          return closed(r);
+        default:
+          return true;
+      }
+    })
+    .sort(
+      (a, b) =>
+        Number(closed(a)) - Number(closed(b)) ||
+        a.name.localeCompare(b.name, "zh-CN", { numeric: true }),
+    ),
+);
+function progressText(r: any) {
+  if (r.cancelled) return "已取消 · 已交付 " + r.counts.delivered + " 条";
+  if (!r.count) return "尚未加入漏洞";
+  if (closed(r)) return "全部已交付";
+  return (
+    "未写 " +
+    r.counts.planned +
+    " · 已写待交付 " +
+    r.counts.drafted +
+    " · 已交付 " +
+    r.counts.delivered
+  );
+}
+function changeProject() {
+  project.value = {};
+  stats.value = {};
+  reports.value = [];
+  pool.value = { items: [] };
+  go(0);
+}
 function go(i: number, k = "") {
+  batchQuery.value = "";
+  batchFilter.value = "all";
   filter.value = {};
   advanced.value = false;
   page.value = i;
@@ -343,7 +428,6 @@ const selection = computed(() => ({
   ),
 }));
 const issueLabels: any = {
-  empty_content: "缺少正文",
   attachment_incomplete: "附件未完成",
   missing_reference: "缺少附件",
   missing_file: "原件丢失",
@@ -645,7 +729,7 @@ function itemStage(i: any, status: string) {
     stages.indexOf(status) < stages.indexOf(i.status)
       ? prompt("退回理由")
       : undefined;
-  if (reason === null) return;
+  if (reason !== undefined && !reason?.trim()) return;
   return updateReport("update_report_items", {
     items: [{ finding_id: i.finding_id, status }],
     reason,
@@ -668,8 +752,33 @@ async function updateReport(n: string, extra: any) {
     { report_id: r.id, expected_version: r.version, ...extra },
     true,
   );
-  report.value = await api("get_report", { report_id: r.id });
+  if (report.value === r) await showReport(r.id);
   await load();
+}
+function refreshItem(i: any) {
+  if (
+    !confirm(
+      "将 " +
+        i.number +
+        " 从 v" +
+        i.revision +
+        " 更新到 v" +
+        i.current_version +
+        "，替换本批次引用的正文与附件。" +
+        (i.status === "drafted" ? "已写内容需要重新核对。" : "") +
+        "确定更新？",
+    )
+  )
+    return;
+  return updateReport("update_report_items", {
+    items: [
+      {
+        finding_id: i.finding_id,
+        refresh: true,
+        expected_version: i.current_version,
+      },
+    ],
+  });
 }
 function transition(status: string) {
   if (
@@ -678,14 +787,15 @@ function transition(status: string) {
   )
     return;
   if (status === "cancelled" && !confirm("确认取消批次？")) return;
+  const rollback =
+    status === "planned" &&
+    report.value.items.some((i) => i.status === "drafted");
+  const reason = rollback ? prompt("退回理由")?.trim() : undefined;
+  if (rollback && !reason) return;
   return updateReport("update_report_status", {
     status,
     confirm: true,
-    reason:
-      status === "planned" &&
-      report.value.items.some((i) => i.status === "drafted")
-        ? prompt("退回理由")
-        : undefined,
+    reason,
   });
 }
 function reorder(to: number) {
@@ -713,7 +823,9 @@ async function logout() {
   location.href = "/";
 }
 async function showReport(id: string) {
-  report.value = await api("get_report", { report_id: id });
+  const source = pid.value;
+  const result = await api("get_report", { report_id: id });
+  if (source === pid.value) report.value = result;
 }
 const preview = ref(""),
   previewText = ref("");
@@ -869,7 +981,7 @@ const confirm = window.confirm.bind(window),
       <b class="brand"
         ><i><Layers /></i> FindingHub</b
       >
-      <el-select v-model="pid" @change="go(0)" placeholder="选择项目"
+      <el-select v-model="pid" @change="changeProject" placeholder="选择项目"
         ><el-option
           v-for="p in projects"
           :key="p.id"
@@ -956,6 +1068,16 @@ const confirm = window.confirm.bind(window),
       <div v-if="exportProgress !== undefined">
         正在打包漏洞资料<el-progress :percentage="exportProgress" />
       </div>
+      <el-alert
+        v-if="page === 0 && defaultCredentials.length"
+        :title="
+          defaultCredentials.join('、') +
+          '仍使用默认密码。正式使用前请修改 .env 并重新部署。'
+        "
+        type="warning"
+        style="margin-bottom: 16px"
+        show-icon
+      />
       <el-alert v-if="error" type="error" :title="error"
         ><el-button @click="load()">重试</el-button></el-alert
       >
@@ -966,6 +1088,14 @@ const confirm = window.confirm.bind(window),
       >
       <template v-else-if="page < 3">
         <template v-if="page === 0">
+          <el-alert
+            v-if="me.admin && backupWarning"
+            :title="backupWarning"
+            type="warning"
+            :closable="false"
+            style="margin-bottom: 16px"
+            ><el-button link @click="go(4)">前往设置</el-button></el-alert
+          >
           <div class="overview">
             <article>
               <div class="line">
@@ -1009,6 +1139,25 @@ const confirm = window.confirm.bind(window),
               </div>
             </article>
           </div>
+          <article
+            class="work-next"
+            v-if="openReports.length || stats.incomplete"
+          >
+            <b>继续工作</b>
+            <button
+              v-if="openReports.length"
+              @click="
+                go(3);
+                batchFilter = 'open';
+              "
+            >
+              进行中批次 {{ openReports.length }} <ArrowUpRight :size="14" />
+            </button>
+            <button v-if="stats.incomplete" @click="go(1, 'incomplete')">
+              待核对附件 {{ stats.incomplete }} <ArrowUpRight :size="14" />
+            </button>
+            <small>附件可选，仅提示明确缺失的材料</small>
+          </article>
         </template>
         <article>
           <div class="bar">
@@ -1137,7 +1286,9 @@ const confirm = window.confirm.bind(window),
                   :label="v" /></el-select
               ><el-select placeholder="加入已有批次" @change="appendToReport"
                 ><el-option
-                  v-for="r in reports.filter((x) => !x.cancelled)"
+                  v-for="r in openReports.filter(
+                    (x) => x.count + selected.length <= 100,
+                  )"
                   :label="r.name"
                   :value="r.id" /></el-select
               ><el-button @click="batch">新建批次</el-button></template
@@ -1239,12 +1390,62 @@ const confirm = window.confirm.bind(window),
           v-if="!reports.length"
           description="在漏洞池选择记录后创建批次"
         />
-        <div class="bar" v-for="r in reports">
-          <b>{{ r.name }}</b>{{ purposes[r.purpose] }} · {{ r.owner }} ·
-          {{ r.count }} 条　{{
-            r.cancelled ? "已取消" : r.states.map((k) => states[k]).join(" / ")
-          }}<el-button @click="showReport(r.id)">查看</el-button
-          ><el-button
+        <div class="bar" v-if="reports.length">
+          <el-input
+            v-model="batchQuery"
+            clearable
+            :prefix-icon="Search"
+            placeholder="批次名称或负责人"
+          />
+          <el-select v-model="batchFilter" aria-label="批次筛选">
+            <el-option
+              v-for="(label, key) in {
+                all: '全部批次',
+                open: '进行中',
+                mine: '我负责的进行中',
+                planned: '有未写条目',
+                drafted: '有待交付条目',
+                closed: '已结束',
+              }"
+              :label="label"
+              :value="key"
+            />
+          </el-select>
+          <small>共 {{ visibleReports.length }} 批</small>
+          <div class="spacer" />
+          <el-button @click="load()">刷新进度</el-button>
+        </div>
+        <el-empty
+          v-if="reports.length && !visibleReports.length"
+          description="没有匹配的批次"
+        />
+        <div class="bar batch-row" v-for="r in visibleReports" :key="r.id">
+          <div class="batch-info">
+            <b>{{ r.name }}</b><small
+              >{{ purposes[r.purpose] }} · 第 {{ r.round }} 轮 · {{ r.owner }} ·
+              {{ r.count }} 条</small
+            >
+          </div>
+          <div class="batch-counts">
+            {{ progressText(r) }}
+            <div
+              v-if="r.count && !r.cancelled"
+              class="batch-track"
+              aria-hidden="true"
+            >
+              <i
+                :style="{ width: (r.counts.delivered / r.count) * 100 + '%' }"
+              /><i
+                :style="{ width: (r.counts.drafted / r.count) * 100 + '%' }"
+              />
+            </div>
+          </div>
+          <el-button @click="showReport(r.id)">查看</el-button>
+          <el-button v-if="!closed(r) && r.count" @click="checkEvidence(r)"
+            >核对附件</el-button
+          >
+          <el-button
+            :disabled="!r.count"
             @click="
               download('export_report', {
                 report_id: r.id,
@@ -1271,14 +1472,18 @@ const confirm = window.confirm.bind(window),
       append-to-body
       :model-value="!!evidence"
       @close="evidence = null"
-      title="证据完整性检查"
+      title="附件与引用检查（证据可选）"
       ><template v-if="evidence">
         <h3>
           {{ evidence.items.length }} 条记录 ·
-          {{ evidence.ready ? "材料齐全" : "请核对材料" }}
+          {{ evidence.ready ? "未发现附件问题" : "请核对材料" }}
         </h3>
         <div v-for="r in evidence.items">
-          <b>{{ r.title }} · v{{ r.version }}</b> {{ r.ready ? "通过" : "" }}
+          <b>{{ r.number }} · {{ r.title }} · v{{ r.version }}</b
+          ><small v-if="r.current_version > r.version"
+            >（库存 v{{ r.current_version }}，本次检查批次固定版本）</small
+          >
+          {{ r.ready ? "通过" : "" }}
           <p v-for="i in r.issues">
             {{ issueLabels[i.code] || i.code }} {{ i.path || i.id }}
           </p>
@@ -1505,14 +1710,14 @@ const confirm = window.confirm.bind(window),
               >v{{ f.version }} · {{ f.discoveries.length }} 条来源 ·
               {{ f.attachments.length }} 个附件</small
             >
-            <pre>{{ f.content || "仅附件" }}</pre>
+            <pre>{{ f.content || "无正文" }}</pre>
             <template v-if="compare">
               <details v-for="d in f.discoveries" class="evidence">
                 <summary>
                   {{ d.source_ref || "未填来源" }} ·
                   {{ d.discovered_by || d.submitted_by }}
                 </summary>
-                <pre>{{ d.content || "仅附件" }}</pre>
+                <pre>{{ d.content || "无正文" }}</pre>
               </details>
               <button
                 type="button"
@@ -1632,7 +1837,9 @@ const confirm = window.confirm.bind(window),
               multiple
               @change="pickFiles"
               :disabled="saving" /></label
-          ><small>仅保存下列附件，可调整相对路径</small>
+          ><small
+            >证据可选。标题、正文、附件任选一项即可。可调整附件相对路径。</small
+          >
         </div>
         <div v-for="(item, index) in files" class="bar">
           <el-input
@@ -1707,7 +1914,10 @@ const confirm = window.confirm.bind(window),
           @dragover.prevent
           @drop="reorder(Number(j))"
         >
-          {{ i.number }} · {{ i.data.title }} · v{{ i.revision }} ·
+          {{ i.number }} · {{ i.data.title }} · v{{ i.revision }}
+          <el-tag v-if="i.current_version > i.revision" type="warning"
+            >库存已到 v{{ i.current_version }}</el-tag
+          >
           <el-button
             v-if="editableReport && i.status !== 'delivered'"
             link
@@ -1729,19 +1939,22 @@ const confirm = window.confirm.bind(window),
               :value="st" /></el-select
           ><span v-else>{{ states[i.status] }}</span>
           <el-button
-            v-if="editableReport && ['planned', 'drafted'].includes(i.status)"
-            @click="
-              updateReport('update_report_items', {
-                items: [{ finding_id: i.finding_id, refresh: true }],
-              })
+            v-if="
+              editableReport &&
+              i.status !== 'delivered' &&
+              i.current_version > i.revision
             "
+            @click="refreshItem(i)"
             >刷新版本</el-button
           >
         </div>
         <div v-if="editableReport" class="bar">
           <el-button
             v-for="st in [...stages, 'cancelled']"
-            :disabled="st === 'delivered' && !batchReady"
+            :disabled="
+              (st === 'delivered' && !batchReady) ||
+              (st !== 'cancelled' && !report.items.length)
+            "
             @click="transition(st)"
             >{{
               st === "cancelled" ? "取消批次" : "标记为" + states[st]

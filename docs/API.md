@@ -20,7 +20,7 @@
 |list_attachments|/api/v1/findings/list_attachments|附件清单。只读。仅限授权范围|
 |list_revisions|/api/v1/findings/list_revisions|修订快照。只读。仅限授权范围|
 |list_retests|/api/v1/findings/list_retests|复测记录。只读。仅限授权范围|
-|create_finding|/api/v1/findings/create_finding|只保存选中片段，例如 content=示例，可只传已完成附件。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|create_finding|/api/v1/findings/create_finding|标题、正文、附件至少提供一项，证据可选。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |update_finding|/api/v1/findings/update_finding|局部编辑并创建修订。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |batch_create_findings|/api/v1/findings/batch_create_findings|items 按单条参数填写，可带 client_ref，默认原子提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |batch_update_findings|/api/v1/findings/batch_update_findings|items 按单条参数填写，可带 client_ref，默认原子提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
@@ -41,11 +41,11 @@
 |export_findings|/api/v1/exports/export_findings|仅打包所选漏洞原件。传入 expected_versions（漏洞 ID 到版本的映射）可阻止取回已变化的资料。需要写报告时由个人 Agent 在本地处理。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |get_export|/api/v1/exports/get_export|轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证。只读。仅限授权范围|
 |create_report|/api/v1/reports/create_report|按当前版本原子组批，regular 为常规。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|list_reports|/api/v1/reports/list_reports|列出报告批次。只读。仅限授权范围|
-|get_report|/api/v1/reports/get_report|查固定版本和条目。只读。仅限授权范围|
+|list_reports|/api/v1/reports/list_reports|列出报告批次、轮次及 counts 中各阶段条数。只读。仅限授权范围|
+|get_report|/api/v1/reports/get_report|查批次条目，revision 为固定版本，current_version 为库存当前版本，版本不同时先核对。只读。仅限授权范围|
 |add_report_items|/api/v1/reports/add_report_items|纳入记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |remove_report_items|/api/v1/reports/remove_report_items|移出未交付记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|update_report_items|/api/v1/reports/update_report_items|只更新指定条目。已写 drafted 可直接登记已交付 delivered，需用户明确说明已交付并传 confirm=true。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_items|/api/v1/reports/update_report_items|只更新指定条目。已写 drafted 可直接登记已交付 delivered，需用户明确说明已交付并传 confirm=true。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本，条目内 expected_version 可校验库存版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |update_report_status|/api/v1/reports/update_report_status|仅登记已发生的进度，依次为已安排 planned、已写 drafted、已交付 delivered。平台不发送报告。用户明确说已交付时可直接从 drafted 更新为 delivered 并传 confirm=true，无需再问一次，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |export_report|/api/v1/reports/export_report|下载批次中固定版本的原文和附件，不生成报告，不改变交付状态。建议传入批次 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |set_default_project|/api/v1/projects/set_default_project|设为本账号的默认项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
@@ -55,7 +55,7 @@
 |get_import|/api/v1/findings/get_import|查看逐行结果和来源。只读。仅限授权范围|
 |resume_import|/api/v1/findings/resume_import|继续最多20条待处理记录，使用新幂等键继续下一段。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |retry_import|/api/v1/findings/retry_import|仅重试失败行，items 可用 row 行号和完整新参数修正失败行。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|check_evidence|/api/v1/findings/check_evidence|写报告前检查正文、引用和附件实际内容，支持漏洞列表或报告快照。只读。仅限授权范围|
+|check_evidence|/api/v1/findings/check_evidence|按需检查引用和已有附件，证据可选，无附件不算缺件。支持漏洞列表或报告快照。只读。仅限授权范围|
 |get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
 |get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|
 |batch_manage_findings|/api/v1/findings/batch_manage_findings|原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|

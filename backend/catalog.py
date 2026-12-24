@@ -108,7 +108,7 @@ edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notif
 change = "finding_id expected_version "
 write(
     "create_finding",
-    "只保存选中片段，例如 content=示例，可只传已完成附件",
+    "标题、正文、附件至少提供一项，证据可选",
     edit + " source_ref? discovered_by?",
 )
 write(
@@ -167,15 +167,19 @@ write(
     "按当前版本原子组批，regular 为常规",
     "name purpose finding_ids owner? round? expected_versions?",
 )
-register("list_reports", "列出报告批次")
-register("get_report", "查固定版本和条目", "report_id")
+register("list_reports", "列出报告批次、轮次及 counts 中各阶段条数")
+register(
+    "get_report",
+    "查批次条目，revision 为固定版本，current_version 为库存当前版本，版本不同时先核对",
+    "report_id",
+)
 for n, a, d in [
     ("add_report_items", "finding_ids expected_versions?", "纳入记录"),
     ("remove_report_items", "finding_ids", "移出未交付记录"),
     (
         "update_report_items",
         "items? order? reason? confirm?",
-        '只更新指定条目。已写 drafted 可直接登记已交付 delivered，需用户明确说明已交付并传 confirm=true。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本',
+        '只更新指定条目。已写 drafted 可直接登记已交付 delivered，需用户明确说明已交付并传 confirm=true。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本，条目内 expected_version 可校验库存版本',
     ),
     (
         "update_report_status",
@@ -215,7 +219,7 @@ write(
 )
 register(
     "check_evidence",
-    "写报告前检查正文、引用和附件实际内容，支持漏洞列表或报告快照",
+    "按需检查引用和已有附件，证据可选，无附件不算缺件。支持漏洞列表或报告快照",
     "finding_ids? report_id?",
 )
 register("get_statistics", "项目库存、贡献与交付数量")
@@ -257,7 +261,7 @@ def output_schema(name):
     if name == "get_context":
         fields = "user name admin default_project_id max_bytes timezone"
     if name == "get_statistics":
-        fields = "unique contributions notified delivered unscheduled claimed review duplicate due retest overdue trend"
+        fields = "unique contributions notified delivered unscheduled claimed review duplicate due retest overdue incomplete trend"
     if name == "get_project" or name in [
         "update_project",
         "archive_project",
@@ -292,7 +296,7 @@ def output_schema(name):
     def datatype(k):
         if (
             k
-            in "total version target_version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue progress".split()
+            in "total version target_version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue incomplete progress".split()
         ):
             return "integer"
         if k in "admin cancelled deleted ready".split():

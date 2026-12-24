@@ -47,16 +47,29 @@ def report(p, n, a, user, lead):
     reports = p["reports"]
     fs = p["findings"]
     if n == "list_reports":
-        return dict(
-            items=[
+        rows = []
+        for r in reports.values():
+            states = [i["status"] for i in r["items"]]
+            rows.append(
                 dict(
-                    **pack(r, "id", "name", "purpose", "owner", "version", "cancelled"),
-                    count=len(r["items"]),
-                    states=[i["status"] for i in r["items"]],
+                    **pack(
+                        r,
+                        "id",
+                        "name",
+                        "purpose",
+                        "owner",
+                        "version",
+                        "cancelled",
+                        "round",
+                    ),
+                    count=len(states),
+                    states=states,
+                    counts={
+                        k: states.count(k) for k in ("planned", "drafted", "delivered")
+                    },
                 )
-                for r in reports.values()
-            ]
-        )
+            )
+        return dict(items=rows)
     if n == "create_report":
         check(a["name"].strip() and a.get("round", 1) > 0)
         owner = a.get("owner", user)
@@ -125,6 +138,7 @@ def report(p, n, a, user, lead):
             check(any(i["status"] != "delivered" for i in items) or not items)
             r["cancelled"] = True
         elif "status" in a:
+            check(items, "invalid_transition", 409)
             changes = [
                 dict(finding_id=k, status=a["status"])
                 for k in byid
@@ -134,7 +148,8 @@ def report(p, n, a, user, lead):
         check(len(changes) == len({c["finding_id"] for c in changes}), "duplicate_item")
         for c in changes:
             check(
-                set(c) <= {"finding_id", "status", "refresh"}
+                set(c) <= {"finding_id", "status", "refresh", "expected_version"}
+                and ("expected_version" not in c or c.get("refresh") is True)
                 and ("status" in c or c.get("refresh") is True)
             )
             i = get(byid, c["finding_id"])
@@ -142,6 +157,8 @@ def report(p, n, a, user, lead):
             check(old != "delivered")
             if c.get("refresh") is True:
                 check(old in stages[:2])
+                if "expected_version" in c:
+                    version(fs[i["finding_id"]], c)
                 i.update(snapshot(fs[i["finding_id"]]))
                 i["status"] = old
             st = c.get("status", old)

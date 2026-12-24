@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { ElMessage } from "element-plus";
 const props = defineProps<{ mode: string; api: Function }>();
 defineEmits(["close"]);
@@ -12,6 +12,14 @@ const raw = ref(""),
   busy = ref(false),
   filters = ref<any>({}),
   error = ref("");
+const scope = ref("all");
+const visibleRows = computed(() =>
+  rows.value.filter(
+    (r) =>
+      scope.value === "all" ||
+      (scope.value === "missing" ? r.missing.length : r.status === scope.value),
+  ),
+);
 let stopped = false;
 onBeforeUnmount(() => (stopped = true));
 const audit = props.mode === "操作记录";
@@ -34,7 +42,17 @@ async function list() {
 }
 onMounted(() => run(list));
 function items() {
-  const data = JSON.parse(raw.value);
+  let data: any[];
+  try {
+    data = JSON.parse(raw.value);
+  } catch {
+    throw Error("无法解析 JSON，请检查引号、逗号及数组格式");
+  }
+  if (
+    Array.isArray(data) &&
+    data.some((r) => !r || typeof r !== "object" || Array.isArray(r))
+  )
+    throw Error("每行都应为包含标题、正文或附件的 JSON 对象");
   if (!Array.isArray(data) || !data.length || data.length > 500)
     throw Error("请提供 1 到 500 条记录的 JSON 数组");
   return data;
@@ -46,8 +64,11 @@ async function file(e: any) {
   const f = e.target.files[0];
   if (f) {
     source.value = f.name;
-    raw.value = await f.text();
     rows.value = [];
+    raw.value = "";
+    await run(async () => {
+      raw.value = await f.text();
+    });
   }
 }
 async function detail(id: string) {
@@ -94,6 +115,7 @@ async function create() {
   await resume(job.id);
 }
 async function prepare() {
+  scope.value = "all";
   await preview();
   for (const r of rows.value) r.include = r.status === "new";
 }
@@ -145,7 +167,7 @@ const labels: any = {
     <div v-else class="stack">
       <p>
         选择 JSON 文件或粘贴数组，每次最多 500
-        条。疑似重复和无效行默认不选。关闭面板会在当前分段完成后暂停。
+        条。附件可选。疑似重复默认不选，无效行需修正后重新预览。关闭面板会在当前分段完成后暂停。
       </p>
       <input type="file" accept=".json" @change="file" :disabled="busy" />
       <el-input v-model="source" placeholder="导入来源，如文件名或工单号" />
@@ -173,17 +195,41 @@ const labels: any = {
           {{ rows.filter((r) => r.status === "duplicate").length }} · 缺少附件
           {{ rows.filter((r) => r.missing.length).length }}</b
         >
-        <el-table :data="rows" max-height="300"
+        <div class="bar">
+          <el-select v-model="scope" aria-label="预览筛选"
+            ><el-option
+              v-for="(label, key) in {
+                all: '所有行',
+                new: '新增',
+                duplicate: '疑似重复',
+                missing: '缺少附件',
+                invalid: '无效',
+              }"
+              :value="key"
+              :label="label"
+          /></el-select>
+          <small
+            >显示 {{ visibleRows.length }} /
+            {{ rows.length }} 行，导入包含其他筛选下的勾选项</small
+          >
+        </div>
+        <el-table :data="visibleRows" row-key="row" max-height="300"
           ><el-table-column label="选择" width="70"
             ><template #default="{ row }"
-              ><el-checkbox v-model="row.include" /></template></el-table-column
+              ><el-checkbox
+                :disabled="busy || row.status === 'invalid'"
+                v-model="row.include" /></template></el-table-column
           ><el-table-column prop="row" label="行" width="60" /><el-table-column
             prop="title"
             label="标题"
           /><el-table-column label="判断"
             ><template #default="{ row }"
               >{{ labels[row.status] }} {{ row.duplicates.join("、") }}
-              {{ row.error }}</template
+              {{
+                row.error === "empty_finding"
+                  ? "请补充标题、正文或附件"
+                  : row.error
+              }}</template
             ></el-table-column
           ><el-table-column label="缺少附件"
             ><template #default="{ row }">{{

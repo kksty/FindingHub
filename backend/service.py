@@ -254,6 +254,7 @@ def search(p, a, user, counts=None):
                     "due",
                     "retest",
                     "overdue",
+                    "incomplete",
                 ),
                 0,
             )
@@ -516,7 +517,10 @@ def finding(p, n, a, user, lead):
                 f[key] = None
         f["title"] = f["title"].strip() or f["number"]
         check(len(f["title"]) <= 240)
-        check(f["content"].strip() or f["attachment_ids"])
+        check(
+            f["title"] != f["number"] or f["content"].strip() or f["attachment_ids"],
+            "empty_finding",
+        )
         paths = set()
         check(len(f["attachment_ids"]) <= 500)
         for i in f["attachment_ids"]:

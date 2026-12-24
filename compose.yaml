@@ -1,6 +1,7 @@
 name: findinghub
 services:
   db:
+    restart: unless-stopped
     image: postgres:17
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-HubDB_2026!}
@@ -12,6 +13,7 @@ services:
       timeout: 3s
       retries: 20
   hub:
+    restart: unless-stopped
     build: .
     depends_on:
       db:

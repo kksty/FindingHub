@@ -405,6 +405,15 @@ def control(op: str, req: Request, body: dict):
 
                 result = configure(s, op, body)
                 if op == "backup_status":
+                    if u.id == "admin":
+                        result["default_credentials"] = [
+                            label
+                            for label, key_name, default in (
+                                ("平台管理员", "ADMIN_PASSWORD", "FindingHub_2026!"),
+                                ("数据库", "DB_PASSWORD", "HubDB_2026!"),
+                            )
+                            if os.getenv(key_name) == default
+                        ]
                     return result
             elif op == "logout":
                 s.add(

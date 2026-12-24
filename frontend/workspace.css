@@ -690,3 +690,60 @@ code {
   background: transparent;
   border: 0;
 }
+
+.work-next {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 23px;
+  margin-bottom: 20px;
+}
+.work-next button {
+  color: var(--accent);
+  gap: 6px;
+}
+.work-next small {
+  margin-left: auto;
+}
+.batch-row {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+.batch-info {
+  flex: 1 1 195px;
+  overflow-wrap: anywhere;
+}
+.batch-info small {
+  display: block;
+  margin-top: 4px;
+}
+.batch-counts {
+  flex: 1 1 218px;
+  font-size: 13px;
+  color: #455371;
+}
+.batch-track {
+  height: 6px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #e8eaf3;
+  margin-top: 8px;
+  max-width: 260px;
+}
+.batch-track i:first-child {
+  background: #159676;
+}
+.batch-track i:last-child {
+  background: var(--accent);
+}
+@media (max-width: 780px) {
+  .batch-counts {
+    flex-basis: 100%;
+  }
+  .work-next small {
+    margin: 0;
+  }
+}

@@ -2,6 +2,8 @@
 
 [中文快速开始](README.zh-CN.md) · [API map](docs/API.md) · [Validation and limitations](docs/STATUS.md)
 
+Evidence is optional. A title, text or attachment is sufficient to register a finding. Report batches keep their pinned revisions until explicitly refreshed.
+
 A shared ledger for findings, evidence and revision-pinned report batches. Bring your own MCP client and keep report generation local. No model key required.
 
 ## Recommended for separate report and code workspaces

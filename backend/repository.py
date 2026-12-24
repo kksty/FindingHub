@@ -183,6 +183,8 @@ def load(
     only_members=False,
     job_id=None,
     skip_jobs=False,
+    report_list=False,
+    report_id=None,
 ):
     p = {**header, "members": {}, **{k: {} for k in collections.values()}}
     matched = None
@@ -193,6 +195,9 @@ def load(
         )
     original = {}
     for name, t in tables.items():
+        if report_list or report_id is not None:
+            if name not in ("memberships", "reports", "report_items"):
+                continue
         if only_members and name != "memberships":
             continue
         if skip_jobs and name == "export_jobs":
@@ -207,7 +212,9 @@ def load(
         if summary and db.dialect.name == "postgresql":
             fields = {
                 "findings": "id title number version assignee created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending missing",
-                "reports": "purpose cancelled",
+                "reports": "id name owner purpose round version cancelled"
+                if report_list
+                else "purpose cancelled",
                 "report_items": "finding_id status",
                 "discoveries": "source_ref submitted_by discovered_by",
                 "relations": "relation target_id time",
@@ -225,6 +232,24 @@ def load(
             .where(t.c.project_id == header["id"])
             .order_by(t.c.position)
         )
+        if report_id is not None:
+            if name == "reports":
+                q = q.where(t.c.key == report_id)
+            if name == "report_items":
+                findings = tables["findings"]
+                q = (
+                    q.where(t.c.parent == report_id)
+                    .outerjoin(
+                        findings,
+                        (findings.c.project_id == t.c.project_id)
+                        & (findings.c.key == t.c.key),
+                    )
+                    .add_columns(
+                        findings.c.payload["version"]
+                        .as_integer()
+                        .label("current_version")
+                    )
+                )
         if matched is not None:
             if name == "findings":
                 q = q.where(t.c.key.in_(matched))
@@ -252,6 +277,8 @@ def load(
                 if name == "reports":
                     p["reports"][r.key]["items"] = []
             elif name == "report_items":
+                if report_id is not None:
+                    value = {**value, "current_version": r.current_version}
                 p["reports"][r.parent]["items"].append(value)
             else:
                 p["findings"][r.parent][name].append(value)

@@ -346,6 +346,30 @@ def test_browser(hub, tmp_path):
         assert (
             c.get(ticket["url"], headers=headers(keys[0])).content == b"example fixture"
         )
+        page.get_by_role("button", name="登记漏洞").click()
+        page.get_by_placeholder("标题（可选）").fill("纯标题示例")
+        page.get_by_text("保存记录").click()
+        page.get_by_text("纯标题示例", exact=True).first.wait_for()
+        fid = api("search_findings", keyword="纯标题示例")["items"][0]["id"]
+        rid = api(
+            "create_report", name="纯标题批次", purpose="summary", finding_ids=[fid]
+        )["id"]
+        api("update_finding", finding_id=fid, expected_version=1, content="补充说明")
+        page.locator("nav button").nth(3).click()
+        page.get_by_placeholder("批次名称或负责人").fill("纯标题批次")
+        row = page.locator(".batch-row").filter(has_text="纯标题批次")
+        row.get_by_text("未写 1", exact=False).wait_for()
+        row.get_by_role("button", name="查看", exact=True).click()
+        page.get_by_text("库存已到 v2").wait_for()
+        deliver = page.get_by_role("button", name="标记为已交付")
+        assert deliver.is_disabled()
+        page.on("dialog", lambda d: d.accept())
+        page.get_by_role("button", name="刷新版本").click()
+        page.get_by_text("库存已到 v2").wait_for(state="hidden")
+        page.get_by_role("button", name="标记为已写", exact=True).click()
+        deliver.click()
+        row.get_by_text("全部已交付").wait_for()
+        assert api("get_report", report_id=rid)["items"][0]["revision"] == 2
         browser.close()
     result = asyncio.run(
         remote(keys[0], handoff["tool"], **handoff["arguments"], idempotency_key=uid())
@@ -543,6 +567,7 @@ def test_accounts(hub):
     member = login(user, pw)
     ctrl(member, "users", 403)
     ctrl(member, "backup_status", 403)
+    assert "平台管理员" not in ctrl(admin, "backup_status")["default_credentials"]
     ctrl(
         admin,
         "backup_settings",
@@ -562,7 +587,7 @@ def test_accounts(hub):
     ctrl(member, "users", 401)
     member = login(user, pw)
     ctrl(member, "users")
-    ctrl(member, "backup_status")
+    assert "default_credentials" not in ctrl(member, "backup_status")
     ctrl(member, "disable", 403, user="admin")
     ctrl(member, "grant_admin", 403, user=users[1])
     api("get_project", member)
@@ -1373,3 +1398,46 @@ def test_direct_delivery(hub):
         "planned",
     ]
     assert api("search_findings", report_id=r, queue="review")["total"] == 0
+
+
+def test_optional_evidence_and_batch_versions(hub):
+    _, _, _, _, _, api = hub
+    before = api("get_statistics")["incomplete"]
+    api("create_finding", title="  ", content=" ", code=400)
+    preview = api("preview_import", items=[dict(title="仅有标题")])["items"][0]
+    assert preview["status"] == "new" and not preview["missing"]
+    a = api("create_finding", title="仅有标题")["id"]
+    b = api("create_finding", content="文字说明")["id"]
+    assert api("check_evidence", finding_ids=[a, b])["ready"]
+    r = api("create_report", name="审核材料", purpose="regular", finding_ids=[a, b])[
+        "id"
+    ]
+    api("update_finding", finding_id=a, expected_version=1, content="补充说明")
+    row = api("get_report", report_id=r)["items"][0]
+    assert row["revision"] == 1 and row["current_version"] == 2
+    assert not row["data"]["content"]
+    assert api("check_evidence", report_id=r)["ready"]
+    for expected, code in [(1, 409), (2, 200)]:
+        api(
+            "update_report_items",
+            report_id=r,
+            expected_version=1,
+            code=code,
+            items=[dict(finding_id=a, refresh=True, expected_version=expected)],
+        )
+    assert api("get_report", report_id=r)["items"][0]["data"]["content"] == "补充说明"
+    for version, stage in enumerate(("drafted", "delivered"), 2):
+        api(
+            "update_report_status",
+            report_id=r,
+            expected_version=version,
+            status=stage,
+            confirm=True,
+        )
+    batch = next(i for i in api("list_reports")["items"] if i["id"] == r)
+    assert (
+        batch["counts"] == dict(planned=0, drafted=0, delivered=2)
+        and batch["round"] == 1
+    )
+    assert api("get_statistics")["incomplete"] == before
+    assert api("search_findings", report_id=r, queue="incomplete")["total"] == 0
