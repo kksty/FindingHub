@@ -1,6 +1,8 @@
+from ipaddress import ip_address
+import re
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, ConfigDict, Field, create_model
+from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, create_model
 
 catalog = {}
 descriptions = {}
@@ -32,6 +34,45 @@ def register(name, desc, args="", kind="read"):
     )
 
 
+def normalize_folder(value):
+    if not value.strip():
+        return ""
+    parts = [part.strip() for part in value.split("/")]
+    if any(not part or any(not ch.isprintable() for ch in part) for part in parts):
+        raise ValueError("empty or invalid folder name")
+    return "/".join(parts)
+
+
+def normalize_ip(value):
+    if "%" in value or "/" in value:
+        raise ValueError("expected one IP address")
+    return str(ip_address(value.strip()))
+
+
+def normalize_host(value):
+    name = value.strip().lower().removesuffix(".")
+    if not name or len(name) > 253 or all(part.isdigit() for part in name.split(".")):
+        raise ValueError("expected a host name")
+    if not all(
+        re.fullmatch(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", part)
+        for part in name.split(".")
+    ):
+        raise ValueError("invalid host label")
+    return name
+
+
+def normalize_company(value):
+    name = " ".join(value.split())
+    if not name or len(name) > 160:
+        raise ValueError("invalid company")
+    return name
+
+
+ASSET_FIELDS = {
+    "linked_ip": "asset_ips",
+    "linked_host": "asset_hosts",
+    "linked_company": "asset_companies",
+}
 types = {
     **dict.fromkeys(
         [
@@ -63,6 +104,7 @@ types = {
         list[str],
     ),
     **dict.fromkeys(["deadline", "notified_at", "start", "end"], AwareDatetime),
+    "folder": Annotated[str, Field(max_length=256), AfterValidator(normalize_folder)],
     "full_text": bool,
     "port": Annotated[int, Field(ge=1, le=65535)],
     **dict.fromkeys(
@@ -79,6 +121,16 @@ types = {
     "status": Literal["planned", "drafted", "delivered", "cancelled"],
     "relation": Literal["possible", "related", "recurrence", "independent"],
 }
+
+
+for key, validator in {
+    "linked_ip": normalize_ip,
+    "linked_host": normalize_host,
+    "linked_company": normalize_company,
+}.items():
+    item_type = Annotated[str, Field(max_length=256), AfterValidator(validator)]
+    types[key] = item_type
+    types[ASSET_FIELDS[key]] = Annotated[list[item_type], Field(max_length=32)]
 
 
 def write(n, d, a=""):
@@ -101,8 +153,13 @@ for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢
         if op == "update"
         else "expected_version",
     )
-query_fields = "keyword? full_text? all_terms? any_terms? exclude_terms? asset? port? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?"
-query_help = "keyword 搜编号、标题、正文。full_text=true 扩展到标签、自定义字段、来源、原始贡献、附件路径。all_terms 全含、any_terms 至少一项、exclude_terms 排除，均为字符串数组。asset 支持精确 IP、CIDR、精确域名或 *.example.com，port 为端口数字。组合条件按记录同时满足，自动启用扩展搜索。"
+register(
+    "list_folders",
+    "列出本项目自定义文件夹及含子目录的记录数，空路径表示未分类。默认排除归档和合并记录",
+    "include_archived?",
+)
+query_fields = "folder? keyword? full_text? all_terms? any_terms? exclude_terms? asset? linked_ip? linked_host? linked_company? port? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?"
+query_help = "folder 按自定义路径筛选（含子目录），空字符串只查未分类，省略查全部。keyword 搜编号、标题、正文。full_text=true 扩展到标签、自定义字段、来源、原始贡献、附件路径。all_terms 全含、any_terms 至少一项、exclude_terms 排除，均为字符串数组。asset 支持精确 IP、CIDR、精确域名或 *.example.com，port 为端口数字。linked_ip、linked_host、linked_company 精确筛选明确关联的 IP、主机名、公司。返回 asset_ips、asset_hosts、asset_companies。多条件同时满足，asset、port 和组合词自动启用扩展搜索。"
 register(
     "search_all_findings",
     query_help
@@ -128,16 +185,17 @@ for n, d in [
     ("list_retests", "复测记录"),
 ]:
     register(n, d, "finding_id")
-edit = "title? content? metadata? tags? attachment_ids? missing? deadline? notified_at? retest_pending?"
+asset_help = "。folder 为自定义分类路径，用 / 分层，空字符串移至未分类，省略保留。可选 asset_ips、asset_hosts、asset_companies 分别为已确认关联的 IP、主机名、公司名称数组，每类最多 32 项"
+edit = "folder? asset_ips? asset_hosts? asset_companies? title? content? metadata? tags? attachment_ids? missing? deadline? notified_at? retest_pending?"
 change = "finding_id expected_version "
 write(
     "create_finding",
-    "标题、正文、附件至少提供一项，证据可选",
+    "标题、正文、附件至少提供一项，证据可选" + asset_help,
     edit + " source_ref? discovered_by?",
 )
 write(
     "update_finding",
-    "局部编辑并创建修订",
+    "局部编辑并创建修订" + asset_help + "。传入数组替换该类，空数组解除，省略保留",
     change + edit + " clear_deadline? clear_notified_at?",
 )
 for op in ["create", "update"]:
@@ -309,7 +367,7 @@ def output_schema(name):
     ]:
         fields += " name archived timezone members convention"
     if name == "get_finding":
-        fields += " title content metadata tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history missing"
+        fields += " folder asset_ips asset_hosts asset_companies title content metadata tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history missing"
     if name == "get_report":
         fields += " name owner purpose items history cancelled"
     if name.endswith("_finding") or name in [
@@ -343,7 +401,7 @@ def output_schema(name):
             return "boolean"
         if (
             k
-            in "items missing tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history history".split()
+            in "asset_ips asset_hosts asset_companies items missing tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history history".split()
         ):
             return "array"
         if k in "metadata members trend filters".split():

@@ -7,6 +7,9 @@ import {
   ElCollapseItem,
   ElDialog,
   ElDrawer,
+  ElDropdown,
+  ElDropdownMenu,
+  ElDropdownItem,
   ElEmpty,
   ElIcon,
   ElInput,
@@ -24,8 +27,10 @@ import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/checkbox/style/css";
 import "element-plus/es/components/collapse/style/css";
+import "element-plus/es/components/collapse-item/style/css";
 import "element-plus/es/components/dialog/style/css";
 import "element-plus/es/components/drawer/style/css";
+import "element-plus/es/components/dropdown/style/css";
 import "element-plus/es/components/empty/style/css";
 import "element-plus/es/components/icon/style/css";
 import "element-plus/es/components/input/style/css";
@@ -46,6 +51,9 @@ for (const component of [
   ElCollapseItem,
   ElDialog,
   ElDrawer,
+  ElDropdown,
+  ElDropdownMenu,
+  ElDropdownItem,
   ElEmpty,
   ElIcon,
   ElInput,

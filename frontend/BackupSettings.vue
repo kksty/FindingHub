@@ -105,8 +105,7 @@ async function save(manual = false) {
             status.enabled
               ? "每 " + status.days + " 天自动备份"
               : "自动备份已关闭"
-          }}</el-tag
-          >　保留最近 {{ status.keep_count }} 份
+          }}</el-tag>　保留最近 {{ status.keep_count }} 份
         </div>
         <small>当前备份子目录 · {{ status.folder }}</small>
         <el-alert
@@ -144,19 +143,19 @@ async function save(manual = false) {
 </template>
 <style scoped>
 .scope {
-  background: #edf5ff;
-  border-radius: 12px;
-  padding: 18px 20px;
-  color: #244573;
+  background: var(--subtle);
+  border-radius: var(--radius);
+  padding: 20px 20px;
+  color: var(--body);
 }
 .scope p {
-  margin: 8px 0;
+  margin: var(--sm) 0;
   line-height: 1.7;
 }
 .backup-grid {
   display: grid;
   grid-template-columns: 1.35fr 1fr;
-  gap: 22px;
+  gap: var(--xl);
 }
 .backup-grid section {
   min-width: 0;

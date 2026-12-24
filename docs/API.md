@@ -84,6 +84,7 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 | keyword | 大小写不敏感的连续文本，默认查编号、标题、正文 |
 | full_text | true 时增加标签、metadata 键值、来源引用、原始贡献和关联附件路径，不解析附件内容 |
 | all_terms / any_terms / exclude_terms | 字符串数组，各最多 32 项，分别表示全部命中、任意命中、全部排除 |
+| linked_ip / linked_host / linked_company | 精确筛选明确关联的 IP、主机名、公司，每个条件传单一字符串，多个条件按记录取交集 |
 | asset | 精确 IPv4/IPv6、CIDR、完整域名或 *.example.org（不含根域） |
 | port | 1–65535 整数，匹配已记录的显式端口 |
 
@@ -112,3 +113,22 @@ search_findings 未传 report_id 时显示当前有效常规轮次的状态。�
 ## 分段导入
 
 preview_import 接收 items 数组，每行使用 create_finding 的业务字段，可带 client_ref 和正整数 source_row 标记原始行号。对照预览结果后，向 create_import 提交所选 items 和 source。使用返回的 id 作为 import_id 调用 resume_import，直至 pending 为 0。网络错误重放同一幂等键，每个新分段换键。get_import 查看逐行结果。retry_import 不传 items 时取最多 20 条失败记录。传入 items 时仅处理指定的 1 到 20 行，row 为任务内行号，保留原 source_row。修正参数示例为 `{"items":[{"row":2,"content":"补齐材料"}]}`。断点粒度为记录，二进制附件先按原上传接口完成。check_evidence 传 finding_ids 或 report_id，后者根据批次固定版本验证。
+
+## 关联资产
+
+创建、更新和批量导入均可使用以下可选字段。每类最多 32 项，按记录独立维护，不推断三类之间的从属关系。
+
+```json
+{"title":"示例记录","asset_ips":["192.0.2.10"],"asset_hosts":["app.example.org","worker-1"],"asset_companies":["示例公司"]}
+```
+
+IP 接收单个 IPv4 或 IPv6 地址，主机名使用短名或完整域名，不含协议、端口和路径。主机名转小写并去除结尾的点，公司名称合并空白、匹配时忽略大小写。更新省略某字段时保留该类，传数组替换，传空数组清除。修订记录保留当时的关联。旧记录没有显式关联时返回空数组。
+
+get_finding、search_findings 和 search_all_findings 的记录包含三个数组。用 linked_ip、linked_host、linked_company 查明确关联，沿用项目权限、分页、归档规则和私人视图。原 asset 和扩展全文检索也会查这些值，可能同时命中正文提及。系统不解析网络地址，不自动关联或合并记录。
+
+## 自定义文件夹
+
+- `POST /api/v1/findings/list_folders` 传 `project_id`，可选 `include_archived`。返回 `items`，每项为 `folder` 和 `count`。数量按项目统计，包含子目录，默认排除已归档和已合并记录。
+- `create_finding`、`update_finding` 和相应批量接口、导入行可传 `folder`。例如 `{"folder":"示例单位/本周整理"}`。路径最长 256 字符，按斜线分层，每段去掉首尾空格，不允许空段。每条记录一个目录，空字符串为未分类。更新省略该字段时保留原路径。
+- `search_findings` 和 `search_all_findings` 传 `folder` 匹配该目录和下级目录，区分大小写。省略查全部，空字符串仅查未分类。可与标签、关联资产、状态等组合，并可保存为私人视图。
+- 虚拟文件夹由记录路径生成，不单独保存空目录。批量移动用 `batch_update_findings`，每项传 `finding_id`、`expected_version`、`folder`。操作生成新修订，不移动磁盘文件、不改变报告固定版本。

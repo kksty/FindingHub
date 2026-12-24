@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import ProjectZone from "./ProjectZone.vue";
 import { defineAsyncComponent, shallowRef, nextTick } from "vue";
+import AssetLinks from "./AssetLinks.vue";
+import { assetFields, type AssetQuery } from "./assets";
+import FolderInput from "./FolderInput.vue";
 import FindingList from "./FindingList.vue";
 import PoolGuide from "./PoolGuide.vue";
 import {
+  Folder,
+  FolderInput as MoveFolder,
+  FolderOpen,
+  MoreHorizontal,
   CheckCheck,
   ClipboardList,
   Download,
@@ -34,7 +41,6 @@ import {
   ArrowUpRight,
   PanelLeft,
   SlidersHorizontal,
-  LockKeyhole,
 } from "@lucide/vue";
 import { ref, onMounted, computed } from "vue";
 import { ElMessage } from "element-plus";
@@ -105,7 +111,11 @@ const me = ref<any>(),
   arch = ref(val("arch") === "true"),
   sort = ref(val("sort") || "desc");
 const filter = ref<any>({
+  folder: params.get("folder") ?? undefined,
   asset: val("asset"),
+  linked_ip: val("linked_ip"),
+  linked_host: val("linked_host"),
+  linked_company: val("linked_company"),
   port: val("port"),
   all_terms: val("all_terms"),
   any_terms: val("any_terms"),
@@ -125,7 +135,11 @@ const filter = ref<any>({
   unclaimed: val("unclaimed") === "true",
 });
 const activeFilters = computed(() =>
-  Object.fromEntries(Object.entries(filter.value).filter(([, v]) => v)),
+  Object.fromEntries(
+    Object.entries(filter.value).filter(
+      ([key, v]) => v || (key === "folder" && v === ""),
+    ),
+  ),
 );
 const viewKey = computed(() => "hub-view:" + me.value?.user + ":" + pid.value);
 const viewList = ref<any[]>([]),
@@ -294,6 +308,14 @@ async function api(n: string, a: any = {}, write = false) {
           version_conflict: "版本已变化，请刷新后重试",
           view_exists: "视图名称已存在，可选择覆盖已有视图",
           conflicting_range: "相对时间和具体日期不能同时使用",
+          invalid_folder:
+            "请检查文件夹路径，各级名称不能为空，路径最长 256 个字符",
+          invalid_asset_ips:
+            "关联 IP 请填写单个 IPv4 或 IPv6 地址，每类最多 32 项",
+          invalid_asset_hosts:
+            "主机请填短名或域名，不含协议、端口和路径，每类最多 32 项",
+          invalid_asset_companies:
+            "公司名称须为 1 到 160 个字符，每类最多 32 项",
           invalid_asset: "请输入完整 IP、CIDR、域名或 *.example.com",
           invalid_range: "结束时间必须晚于开始时间",
           invalid_cursor: "列表已变化，请重新应用筛选条件返回第一页",
@@ -399,6 +421,99 @@ async function refreshPoolStats() {
     if (id === statsRequest && pid.value === projectId) statsError.value = true;
   }
 }
+const folders = shallowRef<{ folder: string; count: number }[]>([]);
+const folderError = ref(false);
+const namedFolders = computed(() =>
+  folders.value.filter((item) => item.folder),
+);
+const folderValue = computed(() =>
+  filter.value.folder === undefined ? "/" : filter.value.folder || "//",
+);
+const moveRows = shallowRef<any[]>([]);
+const destination = ref("");
+const moving = ref(false);
+let folderRequest = 0;
+async function loadFolders() {
+  const request = ++folderRequest,
+    projectId = pid.value;
+  folderError.value = false;
+  try {
+    const result = await api("list_folders", { include_archived: arch.value });
+    if (request === folderRequest && projectId === pid.value)
+      folders.value = result.items;
+  } catch {
+    if (request === folderRequest && projectId === pid.value)
+      folderError.value = true;
+  }
+}
+function selectFolder(path: string) {
+  if (selected.value.length && !confirm("切换文件夹会清除当前勾选，继续吗？"))
+    return;
+  if (path === "/") delete filter.value.folder;
+  else filter.value.folder = path === "//" ? "" : path;
+  load(false, true);
+}
+function startMove(rows: any[]) {
+  destination.value = rows.length === 1 ? rows[0].folder || "" : "";
+  moveRows.value = [...rows];
+}
+async function moveFindings() {
+  if (moving.value || !moveRows.value.length) return;
+  const folder = destination.value
+    .split("/")
+    .map((part) => part.trim())
+    .join("/");
+  const items = moveRows.value
+    .filter((row) => (row.folder || "") !== folder)
+    .map((row) => ({
+      finding_id: row.id,
+      expected_version: row.version,
+      folder,
+    }));
+  if (!items.length) return ElMessage.info("所选记录已在这个位置");
+  moving.value = true;
+  try {
+    await api("batch_update_findings", { items }, true);
+    moveRows.value = [];
+    detail.value = null;
+    ElMessage.success(
+      "已将 " +
+        items.length +
+        " 条记录移至" +
+        (folder ? "「" + folder + "」" : "未分类"),
+    );
+    await load();
+  } finally {
+    moving.value = false;
+  }
+}
+function filterAsset(key: AssetQuery, value: string) {
+  if (
+    selected.value.length &&
+    !confirm("按关联资产筛选会清除当前勾选，继续吗？")
+  )
+    return;
+  if (value) {
+    detail.value = null;
+    const entering = page.value !== 1;
+    resetPage(1);
+    if (entering) void refreshPoolStats();
+    filter.value = { [key]: value };
+  } else delete filter.value[key];
+  load(false, true).then(() =>
+    listTop.value?.scrollIntoView({ block: "start" }),
+  );
+}
+const assetChoices = computed(() =>
+  Object.fromEntries(
+    assetFields.map(({ field }) => [
+      field,
+      Array.from(
+        new Set<string>(pool.value.items.flatMap((row) => row[field] || [])),
+      ),
+    ]),
+  ),
+);
 function showStage(stage: string) {
   if (selected.value.length && !confirm("切换状态会清除当前勾选，继续吗？"))
     return;
@@ -452,6 +567,7 @@ async function load(
   try {
     const currentPage = page.value;
     const full = !searchOnly && !direction;
+    if (currentPage < 3 && pid.value && full) void loadFolders();
     if (currentPage === 1 && pid.value && full) void refreshPoolStats();
     if (currentPage === 0 && me.value.admin && full) void backupHealth(id);
     const [accounts, info, summary, batches, results] = await Promise.all([
@@ -576,6 +692,10 @@ function progressText(r: any) {
   );
 }
 function resetProject() {
+  ++folderRequest;
+  folders.value = [];
+  folderError.value = false;
+  moveRows.value = [];
   project.value = {};
   stats.value = {};
   reports.value = [];
@@ -692,9 +812,13 @@ function edit(f?: any) {
     source_ref: "",
     discovered_by: "",
     retest_pending: f?.retest_pending ?? f?.tags.includes("待复测"),
+    folder: f?.folder || "",
     title: f?.title || "",
     content: f?.content || "",
     tags: f?.tags.join(",") || "",
+    ...Object.fromEntries(
+      assetFields.map(({ field }) => [field, [...(f?.[field] || [])]]),
+    ),
     deadline: f?.deadline,
     id: f?.id,
     version: f?.version,
@@ -766,9 +890,11 @@ async function uploadDraft() {
       source_ref: d.source_ref || undefined,
       discovered_by: d.discovered_by || undefined,
       retest_pending: d.retest_pending,
+      folder: d.folder || (d.id && detail.value?.folder ? "" : undefined),
       title: d.title,
       content: d.content,
       tags: parseTags(d.tags),
+      ...Object.fromEntries(assetFields.map(({ field }) => [field, d[field]])),
       attachment_ids,
       deadline: d.deadline ? new Date(d.deadline).toISOString() : undefined,
     },
@@ -1248,19 +1374,6 @@ const confirm = window.confirm.bind(window),
       <div class="brand">
         <i><Layers /></i>FindingHub
       </div>
-      <div class="orbit">
-        <div class="core"><Layers :size="60" /></div>
-        <span
-          v-for="(icon, i) in [
-            ShieldAlert,
-            ClipboardCheck,
-            UserRound,
-            LockKeyhole,
-          ]"
-          :key="i"
-          ><component :is="icon"
-        /></span>
-      </div>
       <div>
         <h1>漏洞协作，一处归档。</h1>
         <p>归档漏洞资料，认领写作任务，追踪报告交付。</p>
@@ -1332,8 +1445,9 @@ const confirm = window.confirm.bind(window),
         <span class="avatar">{{ me.name[0].toUpperCase() }}</span><button
           @click="openPlatform('access')"
         >
-          {{ me.name
-          }}<small>{{ me.admin ? "平台管理员" : "团队成员" }}</small></button
+          <span class="truncate" :title="me.name">{{ me.name }}</span><small>{{
+            me.admin ? "平台管理员" : "团队成员"
+          }}</small></button
         ><button aria-label="退出" title="退出" @click="logout">
           <LogOut :size="17" />
         </button>
@@ -1347,15 +1461,20 @@ const confirm = window.confirm.bind(window),
         >
           <PanelLeft :size="18" /></button
         ><span>/</span>
-        {{ page === 4 ? "FindingHub" : project.name || "工作空间" }}
+        <b class="truncate" :title="page === 4 ? 'FindingHub' : project.name">{{
+          page === 4 ? "FindingHub" : project.name || "工作空间"
+        }}</b>
         <span>/</span>{{ pages[page] }}
         <div class="spacer" />
         <button class="mobile-exit" aria-label="退出登录" @click="logout">
           <LogOut :size="17" />退出
         </button>
         <button @click="openPlatform('access')" class="account">
-          <span class="avatar">{{ me.name[0].toUpperCase() }}</span>{{ me.name
-          }}<ChevronDown :size="14" />
+          <span class="avatar">{{ me.name[0].toUpperCase() }}</span><span
+            class="truncate"
+            :title="me.name"
+            >{{ me.name }}</span
+          ><ChevronDown :size="14" />
         </button>
       </div>
       <header>
@@ -1547,7 +1666,72 @@ const confirm = window.confirm.bind(window),
               {{ page === 0 ? "最近登记" : "漏洞列表" }}
               <span>{{ pool.total ?? 0 }}</span>
             </h3>
-            <small>点击标题查看详情，勾选记录可跨页批量处理</small>
+            <small
+              v-if="
+                !namedFolders.length &&
+                filter.folder === undefined &&
+                !folderError
+              "
+              >点击标题查看详情，勾选记录可跨页批量处理</small
+            >
+            <div v-else class="folder-browser">
+              <el-button v-if="folderError" link @click="loadFolders"
+                >目录加载失败，重试</el-button
+              >
+              <el-select
+                :model-value="folderValue"
+                aria-label="按文件夹筛选"
+                filterable
+                @change="selectFolder"
+                :title="filter.folder ?? '全部文件夹'"
+              >
+                <template #prefix><FolderOpen :size="16" /></template>
+                <el-option label="全部文件夹" value="/" />
+                <el-option label="未分类" value="//"
+                  ><span>未分类</span
+                  ><small class="folder-total">{{
+                    folders.find((x) => !x.folder)?.count
+                  }}</small></el-option
+                >
+                <el-option
+                  v-if="
+                    filter.folder &&
+                    !namedFolders.some((x) => x.folder === filter.folder)
+                  "
+                  :label="filter.folder"
+                  :value="filter.folder"
+                />
+                <el-option
+                  v-for="item in namedFolders"
+                  :key="item.folder"
+                  :label="item.folder"
+                  :value="item.folder"
+                >
+                  <div class="folder-choice" :title="item.folder">
+                    <Folder :size="14" /><span class="truncate">{{
+                      item.folder
+                    }}</span
+                    ><small>{{ item.count }}</small>
+                  </div>
+                </el-option>
+              </el-select>
+            </div>
+          </div>
+          <div
+            class="asset-filter"
+            v-if="assetFields.some((a) => filter[a.query])"
+          >
+            <template v-for="a in assetFields" :key="a.field">
+              <button
+                v-if="filter[a.query]"
+                @click="filterAsset(a.query, '')"
+                :title="'移除此条件 · ' + filter[a.query]"
+              >
+                <span class="truncate"
+                  >关联{{ a.label }} · {{ filter[a.query] }}</span
+                ><X :size="14" />
+              </button>
+            </template>
           </div>
           <div class="bar search-tools">
             <el-input
@@ -1586,11 +1770,16 @@ const confirm = window.confirm.bind(window),
                 label="资料不完整"
                 value="incomplete"
             /></el-select>
-            <el-button @click="advanced = !advanced"
-              ><SlidersHorizontal :size="15" />　筛选
+            <el-button :aria-expanded="advanced" @click="advanced = !advanced"
+              ><SlidersHorizontal :size="15" />筛选
               {{ Object.keys(activeFilters).length || "" }}</el-button
             >
-            <el-checkbox v-model="arch" @change="load(false, true)"
+            <el-checkbox
+              v-model="arch"
+              @change="
+                loadFolders();
+                load(false, true);
+              "
               >含归档与合并</el-checkbox
             ><el-button
               @click="
@@ -1612,6 +1801,17 @@ const confirm = window.confirm.bind(window),
             <small
               >资产或组合条件会自动搜索自定义字段、标签、来源、原始贡献和附件路径。关键词用逗号分隔。</small
             >
+            <div class="asset-fields">
+              <label v-for="a in assetFields" :key="a.query"
+                >关联{{ a.label }}（精确）
+                <el-input
+                  v-model.trim="filter[a.query]"
+                  clearable
+                  :placeholder="a.example"
+                  @keyup.enter="load(false, true)"
+                />
+              </label>
+            </div>
             <div class="query-fields">
               <label
                 >IP、网段或域名<el-input
@@ -1785,6 +1985,12 @@ const confirm = window.confirm.bind(window),
                     mineSelected ? "归还到漏洞池" : "回收至漏洞池"
                   }}</el-button
                 >
+                <el-button
+                  v-if="canWrite"
+                  :disabled="ids.length > 100"
+                  @click="startMove(selected)"
+                  ><MoveFolder />移动到文件夹</el-button
+                >
                 <el-button :disabled="ids.length > 500" @click="checkEvidence()"
                   ><ListChecks />检查附件与引用</el-button
                 >
@@ -1900,6 +2106,8 @@ const confirm = window.confirm.bind(window),
               :report-mode="!!filter.report_id"
               :unfinished="unfinished"
               @open="open"
+              @folder="selectFolder"
+              @asset="filterAsset"
               @claim="act('claim_finding', $event)"
             />
             <div class="bar pager">
@@ -1983,7 +2191,15 @@ const confirm = window.confirm.bind(window),
               />
             </div>
           </div>
-          <el-button @click="showReport(r.id)">查看</el-button>
+          <el-button
+            :class="{
+              'delivery-link': canWrite && !closed(r) && r.counts.drafted > 0,
+            }"
+            @click="showReport(r.id)"
+            >{{
+              canWrite && !closed(r) && r.counts.drafted ? "查看与交付" : "查看"
+            }}</el-button
+          >
           <el-button v-if="!closed(r) && r.count" @click="checkEvidence(r)"
             >核对附件</el-button
           >
@@ -2036,7 +2252,9 @@ const confirm = window.confirm.bind(window),
             {{ item.project_archived ? "· 已归档" : "" }} ·
             {{ item.number }}</small
           >
-          <b>{{ item.title }}</b>
+          <div>
+            <b>{{ item.title }}</b><AssetLinks :row="item" compact readonly />
+          </div>
           <small>{{ states[item.report_status] || item.report_status }}</small>
         </button>
         <el-button
@@ -2117,6 +2335,24 @@ const confirm = window.confirm.bind(window),
         >
       </form></el-dialog
     >
+    <el-dialog
+      :model-value="!!moveRows.length"
+      title="移动到文件夹"
+      width="min(480px,92vw)"
+      :close-on-click-modal="!moving"
+      :close-on-press-escape="!moving"
+      :show-close="!moving"
+      @close="moveRows = []"
+    >
+      <p>已选 {{ moveRows.length }} 条记录。移动后保留原有标签和关联资产。</p>
+      <FolderInput v-model="destination" :folders="namedFolders" />
+      <template #footer
+        ><el-button :disabled="moving" @click="moveRows = []">取消</el-button
+        ><el-button :loading="moving" type="primary" @click="moveFindings">{{
+          destination.trim() ? "确认移动" : "移至未分类"
+        }}</el-button></template
+      >
+    </el-dialog>
     <el-dialog :model-value="!!retest" title="追加复测" @close="retest = null"
       ><div class="stack" v-if="retest">
         <el-input placeholder="复测结论" v-model="retest.conclusion" /><el-input
@@ -2167,67 +2403,50 @@ const confirm = window.confirm.bind(window),
     <el-drawer
       :model-value="!!detail"
       @close="detail = null"
+      class="finding-detail"
       size="65%"
       :title="detail?.number + ' · ' + detail?.title"
     >
       <template v-if="detail"
-        ><small>{{ detail.id }} · v{{ detail.version }}</small>
-        <div class="bar" v-if="canWrite">
-          <el-button @click="edit(detail)">编辑</el-button
-          ><el-button
-            v-if="unfinished(detail) && !detail.assignee"
-            @click="act('claim_finding', detail)"
-            >领取</el-button
-          >
-          <template
-            v-if="
-              unfinished(detail) &&
-              detail.assignee &&
-              (detail.assignee === me.user || me.admin)
-            "
-          >
-            <el-button
-              v-if="detail.assignee === me.user"
-              @click="startTask('written', detail)"
-              >登记已写</el-button
-            >
-            <el-button @click="startTask('release', detail)">{{
-              detail.assignee === me.user ? "归还" : "管理员回收"
-            }}</el-button>
-            <el-button @click="startTask('assign', detail)">转交</el-button>
-          </template>
-          <el-button
-            @click="
-              retest = {
-                conclusion: '',
-                notes: '',
-                evidence: [],
-                retest_pending: false,
-              }
-            "
-            >复测</el-button
-          >
-          <el-button v-if="detail.merged_into" @click="undoMerge"
-            >撤销合并</el-button
-          >
+        ><div class="detail-meta">
+          <b>v{{ detail.version }}</b
+          ><span>{{ detail.assignee || "未领取" }}</span
+          ><span>{{ states[detail.writing_status] }}</span
+          ><small class="truncate" :title="detail.id">{{ detail.id }}</small>
         </div>
-        <details class="extras">
-          <summary>通报记录（可选）</summary>
-          <p>
-            已通报时间 · {{ detail.notified_at || "未登记" }}　截止时间 ·
-            {{ detail.deadline || "未设定" }}
-          </p>
-          <el-button
-            v-if="canWrite && !detail.notified_at"
-            @click="
-              act('update_finding', detail, {
-                notified_at: new Date().toISOString(),
-              })
-            "
-            >登记已通报</el-button
-          >
-        </details>
-        <div class="bar">
+        <div v-if="detail.folder" class="detail-folder">
+          <Folder :size="15" />{{ detail.folder }}
+        </div>
+        <AssetLinks :row="detail" @select="filterAsset" />
+        <div class="bar detail-actions">
+          <template v-if="canWrite">
+            <el-button @click="edit(detail)">编辑</el-button
+            ><el-button
+              v-if="unfinished(detail) && !detail.assignee"
+              @click="act('claim_finding', detail)"
+              >领取</el-button
+            >
+            <template
+              v-if="
+                unfinished(detail) &&
+                detail.assignee &&
+                (detail.assignee === me.user || me.admin)
+              "
+            >
+              <el-button
+                v-if="detail.assignee === me.user"
+                @click="startTask('written', detail)"
+                >登记已写</el-button
+              >
+              <el-button @click="startTask('release', detail)">{{
+                detail.assignee === me.user ? "归还" : "管理员回收"
+              }}</el-button>
+              <el-button @click="startTask('assign', detail)">转交</el-button>
+            </template>
+            <el-button v-if="detail.merged_into" @click="undoMerge"
+              >撤销合并</el-button
+            >
+          </template>
           <el-button @click="chooseCompare">对比其他记录</el-button
           ><el-button v-if="compare" @click="compare = null"
             >关闭对比</el-button
@@ -2237,6 +2456,27 @@ const confirm = window.confirm.bind(window),
             @click="compareWith(x.target_id)"
             >查看疑似重复 · {{ x.reason }}</el-button
           >
+          <el-dropdown v-if="canWrite" trigger="click">
+            <el-button><MoreHorizontal :size="16" />更多操作</el-button>
+            <template #dropdown
+              ><el-dropdown-menu>
+                <el-dropdown-item @click="startMove([detail])"
+                  ><MoveFolder :size="15" />移动到文件夹</el-dropdown-item
+                >
+                <el-dropdown-item
+                  @click="
+                    retest = {
+                      conclusion: '',
+                      notes: '',
+                      evidence: [],
+                      retest_pending: false,
+                    }
+                  "
+                  ><ClipboardCheck :size="15" />复测</el-dropdown-item
+                >
+              </el-dropdown-menu></template
+            >
+          </el-dropdown>
         </div>
         <div v-if="comparing" class="extras">
           <div class="bar">
@@ -2295,6 +2535,12 @@ const confirm = window.confirm.bind(window),
               >v{{ f.version }} · {{ f.discoveries.length }} 条来源 ·
               {{ f.attachments.length }} 个附件</small
             >
+            <AssetLinks
+              v-if="compare && f.id !== detail.id"
+              :row="f"
+              readonly
+            />
+            <h3 class="body-label">漏洞详情</h3>
             <pre>{{ f.content || "无正文" }}</pre>
             <template v-if="compare">
               <details v-for="d in f.discoveries" class="evidence">
@@ -2354,6 +2600,22 @@ const confirm = window.confirm.bind(window),
             >{{ b.path }} · {{ b.size }} B</el-button
           >
         </div>
+        <details class="extras">
+          <summary>通报记录（可选）</summary>
+          <p>
+            已通报时间 · {{ detail.notified_at || "未登记" }}　截止时间 ·
+            {{ detail.deadline || "未设定" }}
+          </p>
+          <el-button
+            v-if="canWrite && !detail.notified_at"
+            @click="
+              act('update_finding', detail, {
+                notified_at: new Date().toISOString(),
+              })
+            "
+            >登记已通报</el-button
+          >
+        </details>
         <History
           :key="detail.id"
           :finding="detail"
@@ -2383,6 +2645,44 @@ const confirm = window.confirm.bind(window),
           placeholder="只提交已选片段"
           v-model="draft.content"
         /><el-input v-model="draft.tags" placeholder="标签，以逗号分隔" />
+        <details class="extras folder-extra" :open="!!detail?.folder">
+          <summary>
+            文件夹（可选）<span
+              v-if="draft.folder"
+              class="truncate"
+              :title="draft.folder"
+              >{{ draft.folder }}</span
+            >
+          </summary>
+          <FolderInput v-model="draft.folder" :folders="namedFolders" />
+        </details>
+        <div class="asset-editor">
+          <b>关联资产</b>
+          <small>可选，可多选。选择本页已有值，或输入后按回车添加。</small>
+          <div class="asset-fields">
+            <label v-for="a in assetFields" :key="a.field"
+              >{{ a.label }}
+              <el-select
+                v-model="draft[a.field]"
+                multiple
+                filterable
+                allow-create
+                default-first-option
+                :reserve-keyword="false"
+                :multiple-limit="32"
+                :aria-label="'关联' + a.label"
+                :placeholder="a.example"
+              >
+                <el-option
+                  v-for="v in assetChoices[a.field]"
+                  :key="v"
+                  :label="v"
+                  :value="v"
+                />
+              </el-select>
+            </label>
+          </div>
+        </div>
         <details class="extras">
           <summary>来源、通报与复测（可选）</summary>
           <div class="stack">
@@ -2546,19 +2846,20 @@ const confirm = window.confirm.bind(window),
             @click="shareSelection(report)"
             >预览 AI 助手资料清单</el-button
           ><small
-            >个人 Agent
-            写完后登记已写，交给客户后直接登记已交付。部分交付时单独更新对应条目。</small
+            >全部条目写完后可整批标记为已交付。部分交付请在对应条目中选择「已交付」。这里只登记状态，不会发送报告。</small
           >
         </div>
         <div
-          class="bar"
+          class="bar report-item"
           v-for="(i, j) in report.items"
           :draggable="editableReport"
           @dragstart="drag = Number(j)"
           @dragover.prevent
           @drop="reorder(Number(j))"
         >
-          {{ i.number }} · {{ i.data.title }} · v{{ i.revision }}
+          <span class="report-name"
+            >{{ i.number }} · {{ i.data.title }} · v{{ i.revision }}</span
+          >
           <el-tag v-if="i.current_version > i.revision" type="warning"
             >库存已到 v{{ i.current_version }}</el-tag
           >
@@ -2595,6 +2896,7 @@ const confirm = window.confirm.bind(window),
         <div v-if="editableReport" class="bar">
           <el-button
             v-for="st in [...stages, 'cancelled']"
+            :type="st === 'delivered' ? 'primary' : 'default'"
             :disabled="
               (st === 'delivered' && !batchReady) ||
               (st !== 'cancelled' && !report.items.length)

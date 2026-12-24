@@ -2002,3 +2002,127 @@ def test_asset_boundaries():
     assert not match("文档编号:443", port=443)
     assert not match("https://example.org:4430", port=443)
     assert not match("unrelated-example.org", asset="example.org")
+
+
+def test_explicit_asset_links(hub):
+    _, _, keys, _, pid, api = hub
+    company = "示例 " + uid()
+    ip = "192.0.2.76"
+    a = asyncio.run(
+        remote(
+            keys[0],
+            "create_finding",
+            project_id=pid,
+            idempotency_key=uid(),
+            title="资料甲",
+            asset_ips=[ip, "2001:0db8::7", ip],
+            asset_hosts=["APP.Example.org.", "app.example.org", "worker-1"],
+            asset_companies=[company, " " + company.upper() + " "],
+        )
+    )["id"]
+    b = api(
+        "batch_create_findings",
+        items=[
+            dict(title="资料乙", asset_companies=[company], asset_hosts=["worker-1"])
+        ],
+    )["items"][0]["id"]
+    c = api("create_finding", title="仅提及 " + ip, content=company)["id"]
+    rows = api("search_findings", linked_ip=ip)["items"]
+    assert [x["id"] for x in rows] == [a]
+    assert rows[0]["asset_ips"] == [ip, "2001:db8::7"]
+    assert rows[0]["asset_hosts"] == ["app.example.org", "worker-1"]
+    assert rows[0]["asset_companies"] == [company]
+    assert {x["id"] for x in api("search_findings", asset=ip)["items"]} == {a, c}
+    assert (
+        api(
+            "search_findings",
+            linked_ip="2001:db8::7",
+            linked_host="WORKER-1",
+            linked_company=company,
+        )["total"]
+        == 1
+    )
+    assert (
+        api("search_findings", linked_host="app.example.org", keyword="资料甲")["total"]
+        == 1
+    )
+    first = api("search_findings", linked_company=company.upper(), limit=1)
+    second = api(
+        "search_findings", linked_company=company, limit=1, cursor=first["next_cursor"]
+    )
+    assert first["total"] == second["total"] == 2
+    assert {first["items"][0]["id"], second["items"][0]["id"]} == {a, b}
+    for key, total in [(keys[1], 2), (keys[2], 0)]:
+        result = asyncio.run(remote(key, "search_all_findings", linked_company=company))
+        assert result["total"] == total
+        assert all(
+            row["asset_companies"] == [company] and row["project_id"] == pid
+            for row in result["items"]
+        )
+    view = api("save_view", name=uid(), filters={"linked_company": company})
+    assert view["filters"]["linked_company"] == company
+    api("update_finding", finding_id=a, expected_version=1, asset_ips=[])
+    before = api("get_finding", finding_id=a)
+    assert not before["asset_ips"] and before["asset_companies"] == [company]
+    assert before["revisions"][0]["asset_ips"] == rows[0]["asset_ips"]
+    api("restore_revision", finding_id=a, expected_version=2, revision=1)
+    assert api("get_finding", finding_id=a)["asset_ips"] == rows[0]["asset_ips"]
+    for invalid in [
+        dict(asset_ips=["192.0.2.0/24"]),
+        dict(asset_hosts=["https://example.org"]),
+        dict(asset_companies=["  "]),
+        dict(asset_hosts=["host"] * 33),
+    ]:
+        api("create_finding", title="invalid", code=422, **invalid)
+
+
+def test_finding_folders(hub):
+    _, _, keys, _, pid, api = hub
+    root = "专项%_" + uid()
+    name = root + "/示例单位/192.0.2.1"
+    ids = [
+        api("create_finding", title=root, folder=path, tags=["保留标签"])["id"]
+        for path in (
+            name,
+            root + " / 示例单位",
+            root + "二",
+            root.replace("%_", "12"),
+            "",
+        )
+    ]
+    unfiled = api("create_finding", title="无分类演示")
+    assert api("get_finding", finding_id=unfiled["id"])["folder"] == ""
+    counts = {x["folder"]: x["count"] for x in api("list_folders")["items"]}
+    assert counts[root] == counts[root + "/示例单位"] == 2
+    assert counts[name] == 1 and counts[""] >= 1
+    page = api("search_findings", folder=root, limit=1)
+    assert page["total"] == 2
+    other = api("search_findings", folder=root, limit=1, cursor=page["next_cursor"])
+    assert {page["items"][0]["id"], other["items"][0]["id"]} == set(ids[:2])
+    for extra in [{}, {"tags": ["保留标签"]}, {"full_text": True}]:
+        result = api("search_findings", folder="", keyword=root, **extra)
+        assert [x["id"] for x in result["items"]] == [ids[-1]]
+    assert api("save_view", name=uid(), filters={"folder": ""})["filters"] == {
+        "folder": ""
+    }
+    assert (
+        asyncio.run(remote(keys[1], "search_all_findings", folder=root))["total"] == 2
+    )
+    assert (
+        asyncio.run(remote(keys[2], "search_all_findings", folder=root))["total"] == 0
+    )
+    api("update_finding", finding_id=ids[0], expected_version=1, title="改标题")
+    assert api("get_finding", finding_id=ids[0])["folder"] == name
+    items = [
+        dict(finding_id=i, expected_version=1, folder="") for i in reversed(ids[:2])
+    ]
+    api("batch_update_findings", items=items, code=409)
+    assert api("search_findings", folder=root)["total"] == 2
+    items[1]["expected_version"] = 2
+    api("batch_update_findings", items=items)
+    assert api("search_findings", folder=root)["total"] == 0
+    assert root not in [x["folder"] for x in api("list_folders")["items"]]
+    assert api("get_finding", finding_id=ids[0])["tags"] == ["保留标签"]
+    api("restore_revision", finding_id=ids[0], expected_version=3, revision=1)
+    assert api("search_findings", folder=name)["total"] == 1
+    api("create_finding", title="无效目录", folder="a//b", code=422)

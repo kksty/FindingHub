@@ -278,8 +278,8 @@ const labels: any = {
 </template>
 <style scoped>
 .job {
-  border-bottom: 1px solid #dde5ee;
-  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  padding: var(--md) 0;
   overflow-wrap: anywhere;
 }
 .bar .el-input {

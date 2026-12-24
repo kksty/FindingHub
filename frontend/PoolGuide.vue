@@ -65,6 +65,15 @@ const reminders = {
       >
         <BookOpen :size="16" />新手指南<ChevronDown :size="15" />
       </button>
+      <el-button
+        class="delivery-link"
+        @click="$emit('reports')"
+        :title="
+          writable ? '打开报告记录，选择对应报告后确认交付' : '查看报告记录'
+        "
+      >
+        {{ writable ? "前往交付" : "报告记录" }} <ArrowUpRight :size="16" />
+      </el-button>
     </div>
     <div v-if="expanded" class="walkthrough">
       <ol>
@@ -90,9 +99,6 @@ const reminders = {
         <button v-if="writable" @click="$emit('create')">
           登记一条漏洞 <ArrowUpRight :size="15" />
         </button>
-        <button @click="$emit('reports')">
-          前往报告记录 <ArrowUpRight :size="15" />
-        </button>
         <small>已安排表示加入了报告计划，仍可按领取人判断谁负责撰写。</small>
       </div>
     </div>
@@ -101,6 +107,7 @@ const reminders = {
         v-for="s in stages"
         :key="s.key"
         :class="s.key"
+        :title="s.help"
         :aria-pressed="!filtered && queue === s.key"
         @click="$emit('stage', s.key)"
       >
@@ -108,7 +115,7 @@ const reminders = {
           ><component :is="s.icon" :size="18" />{{ s.name
           }}<b>{{ failed ? "—" : (stats[s.key] ?? "…") }}</b></span
         >
-        <small>{{ s.help }}</small>
+        <small v-if="expanded">{{ s.help }}</small>
       </button>
     </div>
     <div class="shortcuts">
@@ -127,14 +134,14 @@ const reminders = {
     <small v-if="failed"
       >数量暂时无法加载 <button @click="$emit('retry')">重试</button></small
     >
-    <small v-else
-      >点击上方任一项可重置筛选并查看记录。快捷筛选可重叠，疑似重复和待复测不影响写作进度。</small
+    <small v-else-if="expanded"
+      >选择进度或快捷筛选会重置当前条件。疑似重复和待复测不影响写作进度。</small
     >
   </article>
 </template>
 <style scoped>
 .guide {
-  margin-bottom: 18px;
+  margin-bottom: var(--lg);
   container-type: inline-size;
 }
 .guide-title,
@@ -142,7 +149,7 @@ const reminders = {
 .stages span {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--md);
   flex-wrap: wrap;
 }
 .guide-title h3 {
@@ -159,97 +166,109 @@ const reminders = {
 .stages {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  margin: 16px 0;
+  gap: var(--md);
+  margin: var(--md) 0;
+  padding-bottom: var(--md);
+  border-bottom: 1px solid var(--line);
 }
 .stages button {
   display: block;
   text-align: left;
-  padding: 13px 15px;
-  background: var(--tint);
-  border-radius: 11px;
+  padding: var(--sm) var(--lg);
+  background: transparent;
+  border-radius: var(--radius);
   border: 1px solid transparent;
   color: var(--ink);
 }
-.available {
-  --tint: #fff8e9;
-  --ink: #895608;
-}
-.writing {
-  --tint: #eff3ff;
-  --ink: #3459b6;
-}
-.review {
-  --tint: #f5f1ff;
-  --ink: #6a40b4;
-}
-.delivered {
-  --tint: #eaf9f3;
-  --ink: #08745b;
-}
 .stages span {
-  font-weight: 650;
-  gap: 7px;
-  margin-bottom: 4px;
+  font-weight: 500;
+  gap: var(--sm);
 }
 .stages b {
   margin-left: auto;
-  font-size: 23px;
+  font-size: var(--display);
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
 .stages button:hover,
+.shortcuts button:hover {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.stages button {
+  position: relative;
+}
+.stages button:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 20%;
+  height: 60%;
+  width: 1px;
+  background: var(--line);
+}
+.stages svg {
+  color: var(--muted);
+}
+.stages button[aria-pressed="true"] svg {
+  color: inherit;
+}
+
 .stages button[aria-pressed="true"] {
-  border-color: currentColor;
-  box-shadow: 0 0 0 1px currentColor;
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
 }
 .shortcuts {
-  gap: 7px;
-  margin-bottom: 8px;
+  gap: var(--xs);
 }
 .shortcuts button {
-  font-size: 13px;
-  padding: 5px 11px;
-  background: #f4f6fa;
-  border-radius: 7px;
-  color: #42536c;
+  font-size: var(--label);
+  padding: var(--xs) var(--md);
+  background: transparent;
+  border-radius: var(--radius);
+  color: var(--muted);
 }
-.shortcuts button:hover,
 .shortcuts button[aria-pressed="true"] {
-  color: #fff;
-  background: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--tint);
 }
 .guide > small {
-  font-size: 12px;
+  font-size: var(--caption);
 }
 .walkthrough {
-  background: #f7f9fd;
-  padding: 14px 18px;
-  border-radius: 10px;
-  margin-top: 13px;
+  background: var(--subtle);
+  padding: var(--lg);
+  border-radius: var(--radius);
+  margin-top: var(--md);
 }
 ol {
-  margin: 0 0 14px;
+  margin: 0 0 var(--lg);
   padding-left: 20px;
   display: grid;
-  gap: 9px;
-  color: #465976;
-  font-size: 13px;
+  gap: var(--sm);
+  color: var(--body);
+  font-size: var(--label);
 }
 li::marker {
   color: var(--accent);
   font-weight: 700;
 }
 li b {
-  margin-right: 9px;
-  color: #233755;
+  margin-right: var(--sm);
+  color: var(--ink);
 }
 .walkthrough button {
   color: var(--accent);
-  background: white;
-  border: 1px solid #dae1f3;
+  background: var(--surface);
+  border: 1px solid var(--line);
 }
-@container (max-width:920px) {
+@container (max-width:880px) {
+  .stages button:nth-child(odd)::before {
+    display: none;
+  }
   .stages {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -260,15 +279,15 @@ li b {
     width: 100%;
   }
   .stages {
-    gap: 7px;
-    margin: 10px 0;
+    gap: var(--sm);
+    margin: var(--md) 0;
   }
   .stages button {
-    padding: 10px;
+    padding: var(--sm);
   }
   .stages span {
-    font-size: 13px;
-    gap: 4px;
+    font-size: var(--label);
+    gap: var(--xs);
   }
   .stages span svg {
     display: none;
@@ -277,7 +296,25 @@ li b {
     font-size: 18px;
   }
   .stages small {
-    font-size: 12px;
+    font-size: var(--caption);
+  }
+}
+@container (max-width:380px) {
+  .guide-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .guide-title small {
+    order: 0;
+    grid-row: 2;
+    font-size: var(--caption);
+  }
+  .learn {
+    font-size: var(--label);
+    gap: var(--xs);
+  }
+  .shortcuts button {
+    padding: var(--xs) var(--sm);
   }
 }
 </style>

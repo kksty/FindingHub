@@ -1,7 +1,7 @@
 from .db import digest
 from .searching import EXTENDED
 from .imports import manage_import, evidence
-from .repository import preferences, page_keys, contribution_count
+from .repository import preferences, page_keys, contribution_count, folder_counts
 from sqlalchemy import delete, insert
 from backend.db import Event, Receipt, engine, Session, User
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -155,6 +155,7 @@ def _execute(n, args, key, client):
                     if set(a) <= {
                         "project_id",
                         "keyword",
+                        "folder",
                         "sort",
                         "limit",
                         "cursor",
@@ -180,7 +181,13 @@ def _execute(n, args, key, client):
                     only_members=private_view
                     or n.endswith("_project")
                     or n
-                    in ("get_activity", "create_import", "list_imports", "get_import"),
+                    in (
+                        "get_activity",
+                        "list_folders",
+                        "create_import",
+                        "list_imports",
+                        "get_import",
+                    ),
                     files_only=n
                     in ("prepare_upload", "complete_upload", "prepare_download"),
                     job_id=a.get("export_id") if n == "get_export" else None,
@@ -331,6 +338,12 @@ def _execute(n, args, key, client):
                 )
             elif private_view:
                 out = manage(s, n, user, a)
+            elif n == "list_folders":
+                out = dict(
+                    items=folder_counts(
+                        s.connection(), pid, a.get("include_archived", False)
+                    )
+                )
             elif n == "find_duplicates":
                 out = find_duplicates(p["findings"], a)
             elif n == "search_findings":

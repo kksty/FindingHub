@@ -286,9 +286,9 @@ function toggle(u: any) {
 
 <style scoped>
 .transport-note {
-  font-size: 13px;
-  color: #91500d;
+  font-size: var(--label);
+  color: var(--warn);
   line-height: 1.6;
-  margin: 0 0 8px;
+  margin: 0 0 var(--sm);
 }
 </style>

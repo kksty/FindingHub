@@ -118,7 +118,7 @@ async function download() {
   max-width: 790px;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  padding: 8px 0 24px;
+  padding: var(--sm) 0 var(--xl);
   line-height: 1.7;
 }
 .skill p,
@@ -129,10 +129,10 @@ async function download() {
 }
 .skill ul,
 .skill ol {
-  padding-left: 22px;
+  padding-left: var(--xl);
 }
 .skill li + li {
-  margin-top: 12px;
+  margin-top: var(--md);
 }
 .skill code,
 .skill pre {
@@ -140,18 +140,18 @@ async function download() {
     13px/1.6 Consolas,
     "Microsoft YaHei",
     monospace;
-  color: #22507c;
-  background: #eef4fa;
+  color: var(--body);
+  background: var(--subtle);
   overflow-wrap: anywhere;
 }
 .skill pre {
-  margin: 7px 0 0;
-  padding: 10px 14px;
-  border-radius: 6px;
+  margin: var(--sm) 0 0;
+  padding: var(--md) var(--lg);
+  border-radius: var(--radius);
   white-space: pre-wrap;
   user-select: all;
 }
 .skill small {
-  font-size: 13px;
+  font-size: var(--label);
 }
 </style>

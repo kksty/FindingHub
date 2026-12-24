@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from .catalog import catalog
+from .catalog import ASSET_FIELDS, catalog
 from .searching import EXTENDED, signals, matches_query, asset_test
 from .references import images
 from .repository import tables
@@ -256,6 +256,10 @@ def check_search_range(model):
         check(model.start < model.end, "invalid_range")
 
 
+def asset_links(f):
+    return {field: f.get(field) or [] for field in ASSET_FIELDS.values()}
+
+
 def search(p, a, user, counts=None, lead=False):
     pending = (
         pending_pairs(p["findings"])
@@ -309,6 +313,8 @@ def search(p, a, user, counts=None, lead=False):
                 0,
             )
         )
+    folder = a.get("folder")
+    links = {field: a[k].casefold() for k, field in ASSET_FIELDS.items() if k in a}
     match = matches_query(a, p["files"]) if any(a.get(k) for k in EXTENDED) else None
     rows = []
     children = {}
@@ -341,6 +347,15 @@ def search(p, a, user, counts=None, lead=False):
         ):
             continue
         if tags and not tags.issubset(tag.strip() for tag in f["tags"]):
+            continue
+        if folder is not None:
+            path = f.get("folder") or ""
+            if path != folder and not (folder and path.startswith(folder + "/")):
+                continue
+        if links and any(
+            not any(item.casefold() == target for item in f.get(field) or [])
+            for field, target in links.items()
+        ):
             continue
         if match and not match(f):
             continue
@@ -428,6 +443,8 @@ def search(p, a, user, counts=None, lead=False):
                 "deadline",
                 "notified_at",
             ),
+            folder=f.get("folder") or "",
+            **asset_links(f),
             report_status=status,
             writing_status=regular.get(f["id"], "unscheduled"),
             claimed_at=f.get("claimed_at"),
@@ -483,6 +500,7 @@ def finding(p, n, a, user, lead):
             number=num,
             title=num,
             content="",
+            folder="",
             metadata={},
             tags=[],
             attachment_ids=[],
@@ -512,7 +530,7 @@ def finding(p, n, a, user, lead):
                 if fid in pair
             ]
             return dict(
-                **f,
+                **(f | asset_links(f) | {"folder": f.get("folder") or ""}),
                 writing_status=schedule(p, f),
                 current_relations=current,
                 pending_duplicates=[
@@ -582,6 +600,8 @@ def finding(p, n, a, user, lead):
     if n in ["restore_finding", "archive_finding"]:
         f["archived"] = now() if n.startswith("archive") else None
     keys = [
+        "folder",
+        *ASSET_FIELDS.values(),
         "title",
         "content",
         "metadata",
@@ -595,6 +615,9 @@ def finding(p, n, a, user, lead):
     if n == "restore_revision":
         old = get({x["version"]: x for x in f["revisions"]}, a["revision"])
         f.update(pack(old, *keys))
+        f["folder"] = old.get("folder") or ""
+        for field in ASSET_FIELDS.values():
+            f[field] = old.get(field) or []
         f["manual_missing"] = (
             old["manual_missing"]
             if "manual_missing" in old
@@ -607,6 +630,12 @@ def finding(p, n, a, user, lead):
             else set(f["missing"]) - images(f["content"])
         )
         f.update({k: a[k] for k in keys if k in a})
+        for field in ASSET_FIELDS.values():
+            if field in a or new:
+                unique = {}
+                for value in a.get(field, []):
+                    unique.setdefault(value.casefold(), value)
+                f[field] = list(unique.values())
         for key in ("deadline", "notified_at"):
             if a.get("clear_" + key):
                 check(key not in a)

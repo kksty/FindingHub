@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import AssetLinks from "./AssetLinks.vue";
 import { computed } from "vue";
-import { Paperclip, Inbox } from "@lucide/vue";
+import { Paperclip, Inbox, Folder } from "@lucide/vue";
 const props = defineProps<{
   rows: any[];
   writable: boolean;
@@ -9,7 +10,7 @@ const props = defineProps<{
   unfinished: (row: any) => boolean;
 }>();
 const selected = defineModel<any[]>({ required: true });
-defineEmits(["open", "claim"]);
+defineEmits(["open", "claim", "asset", "folder"]);
 const picked = computed(() => new Set(selected.value.map((r) => r.id)));
 const count = computed(
   () => props.rows.filter((r) => picked.value.has(r.id)).length,
@@ -57,10 +58,29 @@ function status(row: any) {
             : [...selected, row]
         "
       />
-      <span class="serial">{{ row.number }}</span>
-      <button class="subject" @click="$emit('open', row.id)">
-        {{ row.title || "查看记录详情" }}
-      </button>
+      <span class="serial truncate" :title="row.number">{{ row.number }}</span>
+      <div class="subject-cell">
+        <button
+          class="subject truncate"
+          :title="row.title || '查看记录详情'"
+          @click="$emit('open', row.id)"
+        >
+          {{ row.title || "查看记录详情" }}
+        </button>
+        <button
+          v-if="row.folder"
+          class="row-folder"
+          :title="'查看文件夹 · ' + row.folder"
+          @click="$emit('folder', row.folder)"
+        >
+          <Folder :size="13" /><span class="truncate">{{ row.folder }}</span>
+        </button>
+        <AssetLinks
+          :row="row"
+          compact
+          @select="(key, value) => $emit('asset', key, value)"
+        />
+      </div>
       <span class="phase" :data-phase="status(row)">{{ status(row) }}</span>
       <span class="owner">
         <button
@@ -74,7 +94,12 @@ function status(row: any) {
         <span
           v-else
           :title="
-            row.claimed_at ? new Date(row.claimed_at).toLocaleString() : ''
+            [
+              row.assignee,
+              row.claimed_at ? new Date(row.claimed_at).toLocaleString() : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
           "
           >{{ row.assignee || "未领取" }}</span
         >
@@ -92,33 +117,45 @@ function status(row: any) {
   </div>
 </template>
 <style scoped>
+.row-folder {
+  max-width: 100%;
+  gap: var(--xs);
+  color: var(--muted);
+  font-size: var(--caption);
+  padding: 0;
+  margin-top: var(--xs);
+}
+.row-folder:hover {
+  color: var(--accent);
+}
+
 .record {
   display: grid;
-  grid-template-columns: 22px 85px minmax(120px, 1fr) 92px minmax(
-      92px,
-      0.38fr
-    ) 78px 90px;
-  gap: 12px;
+  grid-template-columns:
+    20px 88px minmax(140px, 1fr) 88px minmax(96px, 0.32fr)
+    80px 88px;
+  gap: var(--md);
   align-items: center;
-  padding: 13px 14px;
+  padding: var(--md) var(--lg);
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  color: #475570;
+  font-size: var(--label);
+  color: var(--body);
   overflow-wrap: anywhere;
 }
 .headings {
-  background: #f4f7fb;
-  color: #52647d;
+  background: var(--subtle);
+  color: var(--body);
+  font-size: var(--caption);
   font-weight: 600;
-  border-radius: 9px 9px 0 0;
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 .record:not(.headings):hover {
-  background: #f6f8ff;
+  background: var(--soft);
 }
 .record.picked,
 .record.picked:hover {
-  background: #f0f3ff;
-  box-shadow: inset 3px 0 var(--accent);
+  background: var(--tint);
+  box-shadow: inset 2px 0 var(--accent);
 }
 input {
   width: 16px;
@@ -130,14 +167,17 @@ input {
 time,
 .attachments {
   font-variant-numeric: tabular-nums;
-  color: #61718b;
+  color: var(--muted);
+}
+.subject-cell {
+  min-width: 0;
 }
 .subject {
   font-weight: 600;
-  color: #213451;
-  font-size: 14px;
+  color: var(--ink);
+  font-size: var(--text);
   text-align: left;
-  justify-content: start;
+  display: block;
   padding: 0;
 }
 .subject:hover,
@@ -151,13 +191,13 @@ time,
 .no-results {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--xs);
 }
 .phase {
-  font-size: 12px;
-  background: #f1f4f8;
-  padding: 3px 9px;
-  border-radius: 6px;
+  font-size: var(--caption);
+  background: var(--subtle);
+  padding: var(--xs) var(--sm);
+  border-radius: var(--radius);
   width: fit-content;
 }
 .phase:before {
@@ -168,38 +208,53 @@ time,
   background: currentColor;
 }
 [data-phase="待领取"] {
-  color: #936009;
-  background: #fff5db;
+  color: var(--warn);
+  background: var(--warn-bg);
 }
 [data-phase="已领取"],
 [data-phase="已安排"] {
-  color: #454ac6;
-  background: #ebeefe;
+  color: var(--accent);
+  background: var(--tint);
 }
 [data-phase="已写"],
 [data-phase="已交付"] {
-  color: #08735e;
-  background: #dff7ee;
+  color: var(--success);
+  background: var(--success-bg);
 }
 em {
-  font-size: 12px;
-  color: #ac4a0e;
+  font-size: var(--caption);
+  color: var(--warn);
   font-style: normal;
 }
 .no-results {
   justify-content: center;
-  padding: 45px 0;
-  color: #667790;
+  padding: 48px 0;
+  color: var(--muted);
   flex-direction: column;
+}
+.owner {
+  min-width: 0;
+}
+.owner span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.serial {
+  font-family: ui-monospace, Consolas, monospace;
+}
+.no-results {
+  text-align: center;
 }
 .records {
   container-type: inline-size;
 }
-@container (max-width:760px) {
+@container (max-width:720px) {
   .record {
-    grid-template-columns: 20px 1fr auto auto;
-    gap: 7px 10px;
-    padding: 13px 7px;
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+    gap: var(--sm) var(--md);
+    padding: var(--md) var(--sm);
   }
   .headings span {
     display: none;
@@ -208,7 +263,7 @@ em {
     content: "选择本页";
     grid-column: 2/-1;
   }
-  .subject {
+  .subject-cell {
     grid-column: 2/-1;
     grid-row: 2;
   }
@@ -223,7 +278,23 @@ em {
   time,
   .attachments,
   .owner {
-    font-size: 12px;
+    font-size: var(--caption);
+  }
+}
+@container (max-width:312px) {
+  .record {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+  time {
+    grid-column: 2/-1;
+  }
+}
+@container (max-width:540px) {
+  .subject {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
 }
 </style>

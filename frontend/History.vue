@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import {
+  GitBranch,
+  Users,
+  Link2,
+  NotebookTabs,
+  ClipboardCheck,
+  Braces,
+  Clock3,
+} from "@lucide/vue";
+import AssetLinks from "./AssetLinks.vue";
 import { ref } from "vue";
 const props = defineProps<{
   finding: any;
@@ -48,8 +58,15 @@ function stamp(value: string) {
 }
 </script>
 <template>
-  <el-collapse>
-    <el-collapse-item title="修订历史">
+  <el-collapse class="history-sections">
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><GitBranch :size="16" />修订历史<small>{{
+            finding.revisions.length
+          }}</small></span
+        ></template
+      >
       <el-select v-model="selected" aria-label="查看修订版本"
         ><el-option
           v-for="x in [...finding.revisions].reverse()"
@@ -77,12 +94,21 @@ function stamp(value: string) {
               >恢复为新版本</el-button
             >
           </div>
+          <p v-if="x.folder">文件夹 · {{ x.folder }}</p>
+          <AssetLinks :row="x" readonly />
           <pre>{{ x.content || "仅附件" }}</pre>
           <p v-if="x.reason">理由 · {{ x.reason }}</p>
         </div></template
       >
     </el-collapse-item>
-    <el-collapse-item :title="'原始贡献 · ' + finding.discoveries.length">
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><Users :size="16" />原始贡献<small>{{
+            finding.discoveries.length
+          }}</small></span
+        ></template
+      >
       <el-button
         v-if="write"
         @click="source = { content: '', source_ref: '', discovered_by: '' }"
@@ -119,7 +145,16 @@ function stamp(value: string) {
         <pre>{{ d.content || "仅附件" }}</pre>
       </div>
     </el-collapse-item>
-    <el-collapse-item title="关联与合并来源">
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><Link2 :size="16" />关联与合并来源<small>{{
+            finding.current_relations.length +
+            finding.merged_sources.length +
+            Number(!!finding.merged_into)
+          }}</small></span
+        ></template
+      >
       <p
         v-if="
           !finding.current_relations.length &&
@@ -144,7 +179,14 @@ function stamp(value: string) {
         <el-button @click="emit('open', s.id)">查看原记录</el-button>
       </div>
     </el-collapse-item>
-    <el-collapse-item title="报告记录">
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><NotebookTabs :size="16" />报告记录<small>{{
+            finding.report_history.length
+          }}</small></span
+        ></template
+      >
       <p v-if="!finding.report_history.length">尚无报告记录</p>
       <div v-for="r in finding.report_history" class="person">
         <b>{{ r.name }}</b>v{{ r.revision }} · {{ r.owner }} ·
@@ -155,7 +197,14 @@ function stamp(value: string) {
         }}<el-button @click="emit('report', r.id)">查看报告</el-button>
       </div>
     </el-collapse-item>
-    <el-collapse-item title="复测记录">
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><ClipboardCheck :size="16" />复测记录<small>{{
+            finding.retests.length
+          }}</small></span
+        ></template
+      >
       <p v-if="!finding.retests.length">暂无复测</p>
       <div v-for="r in finding.retests">
         <div class="bar">
@@ -165,11 +214,29 @@ function stamp(value: string) {
         <pre v-if="r.notes">{{ r.notes }}</pre>
       </div>
     </el-collapse-item>
-    <el-collapse-item title="元数据">
-      <pre>{{ finding.metadata }}</pre>
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><Braces :size="16" />元数据<small>{{
+            Object.keys(finding.metadata || {}).length
+          }}</small></span
+        ></template
+      >
+      <pre v-if="Object.keys(finding.metadata || {}).length">{{
+        finding.metadata
+      }}</pre>
+      <p v-else>暂无元数据</p>
     </el-collapse-item>
-    <el-collapse-item title="操作时间线"
-      ><div class="person" v-for="x in activity" :key="x.id">
+    <el-collapse-item>
+      <template #title
+        ><span class="history-title"
+          ><Clock3 :size="16" />操作时间线<small>{{
+            activity.length
+          }}</small></span
+        ></template
+      >
+      <p v-if="!activity.length">暂无操作记录</p>
+      <div class="person" v-for="x in activity" :key="x.id">
         <small>{{ stamp(x.time) }}</small><b>{{
           actions[x.action] || x.action
         }}</b
@@ -179,3 +246,60 @@ function stamp(value: string) {
     >
   </el-collapse>
 </template>
+
+<style scoped>
+.history-sections {
+  margin-top: var(--lg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  --el-collapse-header-height: 48px;
+  --el-collapse-border-color: var(--line);
+}
+.history-sections :deep(.el-collapse-item__header) {
+  padding: 0 var(--lg);
+  border-radius: var(--radius);
+  line-height: 1.5;
+  border-bottom: 0;
+}
+.history-sections :deep(.el-collapse-item + .el-collapse-item) {
+  border-top: 1px solid var(--line);
+}
+.history-sections :deep(.el-collapse-item__wrap) {
+  border: 0;
+}
+.history-sections :deep(.el-collapse-item__header:hover),
+.history-sections :deep(.el-collapse-item__header.is-active) {
+  background: var(--soft);
+  color: var(--accent);
+}
+.history-sections :deep(.el-collapse-item__content) {
+  padding: var(--lg);
+  overflow-wrap: anywhere;
+}
+.history-title {
+  display: flex;
+  align-items: center;
+  gap: var(--md);
+  font-size: var(--text);
+  font-weight: 600;
+}
+.history-title svg {
+  color: var(--muted);
+}
+.history-title small {
+  margin-left: auto;
+  margin-right: var(--sm);
+  background: var(--subtle);
+  font-size: var(--caption);
+  border-radius: var(--small-radius);
+  padding: 0 var(--sm);
+  line-height: 24px;
+}
+.history-sections pre {
+  margin: var(--sm) 0 0;
+}
+.history-sections .person:last-child {
+  border: 0;
+  padding-bottom: 0;
+}
+</style>

@@ -275,7 +275,7 @@ async function copy() {
 <style scoped>
 .setup {
   max-width: 760px;
-  padding: 12px 0;
+  padding: var(--md) 0;
 }
 .setup p {
   margin: 0;
@@ -286,10 +286,10 @@ async function copy() {
   margin: 0;
 }
 .setup code {
-  background: #eef3f9;
-  color: #24476b;
-  padding: 2px 5px;
-  border-radius: 4px;
+  background: var(--subtle);
+  color: var(--body);
+  padding: 2px var(--xs);
+  border-radius: var(--small-radius);
   overflow-wrap: anywhere;
 }
 </style>

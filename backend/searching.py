@@ -48,6 +48,8 @@ def fields(f, files):
     yield f["number"]
     yield f.get("content", "")
     yield from f.get("tags", [])
+    for field in ("asset_ips", "asset_hosts", "asset_companies"):
+        yield from f.get(field) or []
     yield from values(f.get("metadata"))
     ids = set(f["attachment_ids"])
     for d in f["discoveries"]:

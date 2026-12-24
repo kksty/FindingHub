@@ -15,7 +15,13 @@ from mcp.types import CallToolResult, TextContent, Tool
 from sqlalchemy.exc import IntegrityError
 from starlette.routing import Route
 
-from .catalog import catalog, descriptions, output_schema, tool_description
+from .catalog import (
+    ASSET_FIELDS,
+    catalog,
+    descriptions,
+    output_schema,
+    tool_description,
+)
 from .db import (
     Receipt,
     Event,
@@ -274,6 +280,14 @@ from fastapi.exceptions import RequestValidationError
 
 @app.exception_handler(RequestValidationError)
 async def invalid(req, e):
+    for issue in e.errors():
+        loc = issue.get("loc", ())
+        if len(loc) >= 2 and loc[0] == "body":
+            if loc[1] == "folder":
+                return await failure(req, Error("invalid_folder", 422))
+            field = ASSET_FIELDS.get(loc[1], loc[1])
+            if field in ASSET_FIELDS.values():
+                return await failure(req, Error("invalid_" + field, 422))
     return await failure(req, Error("invalid", 422))
 
 

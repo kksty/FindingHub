@@ -186,6 +186,29 @@ def matching_documents(pid, term):
     )
 
 
+def folder_counts(db, pid, include_archived=False):
+    """Aggregate only paths, with one count per ancestor and no finding bodies."""
+    t = tables["findings"].c
+    path = func.coalesce(t.payload["folder"].as_string(), "")
+    query = select(path, func.count()).where(t.project_id == pid)
+    if not include_archived:
+        query = query.where(
+            t.payload["archived"].as_string().is_(None),
+            t.payload["merged_into"].as_string().is_(None),
+        )
+    totals = {"": 0}
+    for name, count in db.execute(query.group_by(path)):
+        while True:
+            totals[name] = totals.get(name, 0) + count
+            if "/" not in name:
+                break
+            name = name.rsplit("/", 1)[0]
+    return [
+        {"folder": name, "count": totals[name]}
+        for name in sorted(totals, key=lambda name: name.split("/"))
+    ]
+
+
 def page_keys(db, pid, args):
     """Page by the same (created_at, id) ordering as service.search."""
     t = tables["findings"].c
@@ -196,6 +219,13 @@ def page_keys(db, pid, args):
             t.payload["archived"].as_string().is_(None),
             t.payload["merged_into"].as_string().is_(None),
         )
+    if "folder" in args:
+        path = func.coalesce(t.payload["folder"].as_string(), "")
+        folder = args["folder"]
+        condition = path == folder
+        if folder:
+            condition = condition | path.startswith(folder + "/", autoescape=True)
+        q = q.where(condition)
     if term := args.get("keyword"):
         q = q.where(t.key.in_(matching_documents(pid, term)))
     total = db.scalar(q.with_only_columns(func.count()).select_from(tables["findings"]))
@@ -286,7 +316,7 @@ def load(
         payload = t.c.payload
         if summary and db.dialect.name == "postgresql":
             fields = {
-                "findings": "id title number version assignee claimed_at created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending missing",
+                "findings": "id title number version assignee claimed_at created_at created_by tags folder asset_ips asset_hosts asset_companies archived merged_into deadline notified_at attachment_ids retest_pending missing",
                 "reports": "id name owner purpose round version cancelled"
                 if report_list
                 else "purpose cancelled",
