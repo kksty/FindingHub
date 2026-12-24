@@ -1,11 +1,11 @@
 # v1 验收记录
 
-在安装依赖后运行 `python verify.py`。本地采用 Python 3.14、Node 26、Chrome、PostgreSQL 17。测试使用独立容器、临时文件和虚构材料。24 个集成测试按场景合并验收项，另有迁移、导出恢复及备份对照检查。
+在安装依赖后运行 `python verify.py`。本地采用 Python 3.14、Node 26、Chrome、PostgreSQL 17。测试使用独立容器、临时文件和虚构材料。26 个集成测试按场景合并验收项，另有迁移、导出恢复及备份对照检查。
 
 | 编号 | 可复现检查 | 结果与范围 |
 |---|---|---|
-| T01 | verify.py、Compose 健康检查 | 冷启动、重复迁移及把含测试数据的旧版项目升级到 006，项目结构和内容对照一致 |
-| T02 | test_story、test_dsh | 官方 Python SDK 1.30.0 协商 2025-11-25，发现 56 个业务工具，DSH 注册带前缀的工具 |
+| T01 | verify.py、Compose 健康检查 | 冷启动、重复迁移及把含测试数据的旧版项目升级到 007，项目结构和内容对照一致 |
+| T02 | test_story、test_dsh | 官方 Python SDK 1.30.0 协商 2025-11-25，发现 57 个业务工具，DSH 注册带前缀的工具 |
 | T03 | test_story | 从 8 条虚构资料选择后 5 条，检索、审计及 ZIP 不含排除片段。裁剪由客户端完成 |
 | T04 | test_story | 重试返回相同回执，变更参数冲突 |
 | T05 | test_race | 两用户并发认领仅一次成功，旧版写入拒绝 |
@@ -32,6 +32,7 @@
 | T26 | test_mcp_config_download | 浏览器下载 DSH、Codex 与 Claude Code 配置，检查错误密码、配置字段和 MCP 身份。安装了 DSH CLI 时另用隔离的 DSH_HOME 验证配置加载。 |
 | T27 | test_workspace_skill | 个人 Skill 包排除凭据，登录、默认台账和显式切换、证据检查、原件上传下载、导出、注销。安装 Windows npm 版 DSH 时额外验证独立代码和报告目录的 Skill 发现范围。 |
 | T28 | test_optional_evidence_and_batch_versions | 仅标题与纯文字、批次版本差异、并发换版拦截、无附件交付及分阶段统计 |
+| T29 | test_pool_handoff、test_stale_claim_scope、test_browser、test_web_team、test_workspace_skill | 待领取、部分写完、超时提醒、改派与回收、旧计划移出、网页版和 Skill 直接登记报告 |
 
 ## 边界
 

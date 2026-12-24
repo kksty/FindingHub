@@ -17,7 +17,7 @@
 
 ## 漏洞写作流程
 
-在「漏洞池」填写标题、正文或上传附件，任选一项即可。证据可选。来源、通报与复测默认折叠，不要求填写风险等级。通过「我的库存」筛选本人提交或发现且尚未安排、无人认领的漏洞。跨页选择后可以整批认领，组批前核对编号、标题、版本和写作负责人。在「报告批次」中拖动排序，导出原件用于本地写作。生成失败时保留原状态。将写进报告的漏洞标记为「已写」。实际交给客户后直接登记「已交付」，无需单独登记审核。已写条目刷新版本必须主动操作。参见[批次对话和提醒示例](README.md#agent-如何登记写作进度)。
+在「漏洞池」填写标题、正文或上传附件，任选一项即可。证据可选。来源、通报与复测默认折叠，不要求填写风险等级。在「待领取」选择漏洞，写完由 Agent 自动登记一份报告记录，无需手动建批次。未写项留在「我领取的未写项」，可归还或转交，管理员可说明理由批量回收。满 7 天未写时提示，不自动归还。实际交给客户后直接登记「已交付」，无需单独登记审核。已写条目刷新版本必须主动操作。参见[批次对话和提醒示例](README.md#agent-如何登记写作进度)。
 
 可选通报仅记录截止时间及实际通报时间。队列区分未来 48 小时临期与逾期。不会自动发送通知或改变报告排期。
 
@@ -32,7 +32,7 @@
 1. 调用 get_context、list_projects 确认身份与项目。使用 search_findings 按 source_ref 查重。
 2. 本地拆分混合资料。只上传授权片段。参考[虚构记录](examples/fixture.json)，补充 project_id 和唯一 idempotency_key 后调用 create_finding。
 3. 附件先调用 prepare_upload，按返回的同源路径 PUT 原始字节，无需发送密码。complete_upload 成功后将 ID 放入 attachment_ids。路径用正斜杠。
-4. 新会话按 mine=true、unclaimed=true 查本人未安排且无人认领的库存。claim_finding 传入 finding_id 与 expected_version。用 create_report 锁定版本，再通过 export_report 创建导出任务，轮询 get_export，状态为 ready 时获取下载地址。同源下载需要认证。核对 manifest.json 和 missing。
+4. 新会话用 queue=available 查询待领取项，queue=claimed 查询本人未写项。claim_finding 传 finding_id 与 expected_version。用领取后的版本调用 export_findings，再轮询 get_export 取材。完成后用 record_written_report 登记实际写入的条目。
 5. 个人工具在本地生成成品。成功后才标记为「已写」（drafted）。项目成员确认交付后传 delivered 和 confirm=true。通报时间单独登记。
 
 [接口对应表](docs/API.md) · [部署、备份与回滚](docs/OPS.md) · [验收记录](docs/STATUS.md)

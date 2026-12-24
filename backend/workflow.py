@@ -5,6 +5,8 @@ from .service import (
     Error,
     check,
     deepcopy,
+    detach_planned,
+    schedules,
     get,
     maximum,
     now,
@@ -46,6 +48,54 @@ def snapshot(f):
 def report(p, n, a, user, lead):
     reports = p["reports"]
     fs = p["findings"]
+    if n == "record_written_report":
+        ids = a["finding_ids"]
+        check(0 < len(ids) <= 100 and len(ids) == len(set(ids)) and a["name"].strip())
+        check_selection(p, a)
+        stages_now = schedules(p)
+        for fid in ids:
+            f = get(fs, fid)
+            require(f["assignee"] == user)
+            check(
+                stages_now.get(fid) not in ("drafted", "delivered"),
+                "already_written",
+                409,
+            )
+        detach_planned(p, set(ids), user, n, a["name"])
+        planned = report(
+            p,
+            "create_report",
+            {
+                **a,
+                "purpose": "regular",
+                "round": 1
+                + max(
+                    (
+                        r["round"]
+                        for r in reports.values()
+                        if r["purpose"] == "regular"
+                        and any(
+                            i["finding_id"] in ids and i["status"] == "delivered"
+                            for i in r["items"]
+                        )
+                    ),
+                    default=0,
+                ),
+            },
+            user,
+            lead,
+        )
+        return report(
+            p,
+            "update_report_status",
+            dict(
+                report_id=planned["id"],
+                expected_version=planned["version"],
+                status="drafted",
+            ),
+            user,
+            lead,
+        )
     if n == "list_reports":
         rows = []
         for r in reports.values():
@@ -62,6 +112,9 @@ def report(p, n, a, user, lead):
                         "cancelled",
                         "round",
                     ),
+                    created_at=r["history"][0]["time"]
+                    if r.get("history")
+                    else r.get("created_at"),
                     count=len(states),
                     states=states,
                     counts={
@@ -163,6 +216,9 @@ def report(p, n, a, user, lead):
                 i["status"] = old
             st = c.get("status", old)
             check(st in stages)
+            if r["purpose"] == "regular" and old == "planned" and st == "drafted":
+                assigned = fs[i["finding_id"]]["assignee"]
+                check(not assigned or assigned == user, "claimed_by_other", 409)
             delta = stages.index(st) - stages.index(old)
             check(
                 delta in (0, 1) or (delta < 0 and a.get("reason", "").strip()),

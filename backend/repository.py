@@ -211,7 +211,7 @@ def load(
         payload = t.c.payload
         if summary and db.dialect.name == "postgresql":
             fields = {
-                "findings": "id title number version assignee created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending missing",
+                "findings": "id title number version assignee claimed_at created_at created_by tags archived merged_into deadline notified_at attachment_ids retest_pending missing",
                 "reports": "id name owner purpose round version cancelled"
                 if report_list
                 else "purpose cancelled",
@@ -224,9 +224,10 @@ def load(
                 keys = fields[name].split()
                 if name == "findings" and keyword:
                     keys.append("content")
-                payload = func.jsonb_build_object(
-                    *(x for k in keys for x in (k, t.c.payload[k]))
-                ).label("payload")
+                pairs = [x for k in keys for x in (k, t.c.payload[k])]
+                if report_list and name == "reports":
+                    pairs.extend(["created_at", t.c.payload["history"][0]["time"]])
+                payload = func.jsonb_build_object(*pairs).label("payload")
         q = (
             select(t.c.key, t.c.parent, t.c.position, payload)
             .where(t.c.project_id == header["id"])

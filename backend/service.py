@@ -117,6 +117,35 @@ def schedules(p):
     return result
 
 
+def detach_planned(p, ids, user, action, reason=None):
+    """Return only unfinished regular work. Preserve the previous plan in its history."""
+    for report in p["reports"].values():
+        if report["purpose"] != "regular" or report["cancelled"]:
+            continue
+        moved = [
+            i
+            for i in report["items"]
+            if i["finding_id"] in ids and i["status"] == "planned"
+        ]
+        if not moved:
+            continue
+        report["items"] = [i for i in report["items"] if i not in moved]
+        report["version"] += 1
+        if not report["items"]:
+            report["cancelled"] = True
+        report["history"].append(
+            dict(
+                user=user,
+                time=now(),
+                action=action,
+                reason=reason,
+                items=[
+                    pack(i, "finding_id", "number", "revision", "status") for i in moved
+                ],
+            )
+        )
+
+
 def schedule(p, f):
     return schedules(p).get(f["id"], "unscheduled")
 
@@ -208,17 +237,16 @@ def find_duplicates(fs, a):
     )
 
 
-def search(p, a, user, counts=None):
+def search(p, a, user, counts=None, lead=False):
     pending = (
         pending_pairs(p["findings"])
         if counts is not None or a.get("queue") == "duplicate"
         else {}
     )
     batch = get(p["reports"], a["report_id"]) if "report_id" in a else None
+    regular = schedules(p)
     by_finding = (
-        {i["finding_id"]: i["status"] for i in batch["items"]}
-        if batch
-        else schedules(p)
+        {i["finding_id"]: i["status"] for i in batch["items"]} if batch else regular
     )
     bounds = {}
     if a.get("period"):
@@ -240,7 +268,7 @@ def search(p, a, user, counts=None):
             timezone=p["timezone"],
         )
         a = {**a, **bounds}
-    current, soon = now(), now(2)
+    current, soon, cutoff = now(), now(2), now(-7)
     if counts is not None:
         counts.update(
             dict.fromkeys(
@@ -248,6 +276,8 @@ def search(p, a, user, counts=None):
                     "unique",
                     "delivered",
                     "unscheduled",
+                    "available",
+                    "stale",
                     "claimed",
                     "review",
                     "duplicate",
@@ -301,8 +331,20 @@ def search(p, a, user, counts=None):
         if batch and f["id"] not in by_finding:
             continue
         deadline = f.get("deadline")
+        writing = regular.get(f["id"], "unscheduled") in (
+            "unscheduled",
+            "planned",
+        ) and active(f)
+        stale = bool(
+            writing
+            and f["assignee"]
+            and f.get("claimed_at")
+            and f["claimed_at"] <= cutoff
+        )
         queues = dict(
-            claimed=f["assignee"] == user,
+            available=writing and not f["assignee"],
+            stale=stale and (lead or f["assignee"] == user),
+            claimed=writing and f["assignee"] == user,
             review=status == "drafted",
             duplicate=f["id"] in pending,
             due=deadline and current <= deadline < soon and not f.get("notified_at"),
@@ -340,6 +382,9 @@ def search(p, a, user, counts=None):
                     "notified_at",
                 ),
                 report_status=status,
+                writing_status=regular.get(f["id"], "unscheduled"),
+                claimed_at=f.get("claimed_at"),
+                stale=stale,
                 attachment_count=len(f["attachment_ids"]),
                 missing_count=len(f.get("missing", [])),
             )
@@ -429,6 +474,7 @@ def finding(p, n, a, user, lead):
             ]
             return dict(
                 **f,
+                writing_status=schedule(p, f),
                 current_relations=current,
                 pending_duplicates=[
                     r
@@ -469,20 +515,31 @@ def finding(p, n, a, user, lead):
                 else f[n[5:]]
             )
         version(f, a)
-    if n == "claim_finding":
-        check(
-            not f["assignee"] and not f["archived"] and not f["merged_into"],
-            "already_claimed",
-            409,
-            **pack(f, "assignee", "version"),
-        )
-        f["assignee"] = user
-    if n == "release_finding":
-        require(f["assignee"] == user)
-        f["assignee"] = None
-    if n == "assign_finding":
-        check(a["reason"].strip() and a["assignee"] in p["members"])
-        f["assignee"] = a["assignee"]
+    if n in ("claim_finding", "assign_finding", "release_finding"):
+        check(schedule(p, f) in ("unscheduled", "planned"), "already_written", 409)
+        if n == "claim_finding":
+            check(
+                not f["assignee"] and active(f),
+                "already_claimed",
+                409,
+                **pack(f, "assignee", "version"),
+            )
+            f["assignee"] = user
+        elif n == "release_finding":
+            check(f["assignee"], "not_claimed", 409)
+            require(f["assignee"] == user or (lead and a.get("reason", "").strip()))
+            detach_planned(p, {fid}, user, n, a.get("reason"))
+            f["assignee"] = None
+        else:
+            require(lead or f["assignee"] == user)
+            check(
+                active(f)
+                and a["reason"].strip()
+                and a["assignee"] in p["members"]
+                and a["assignee"] != f["assignee"]
+            )
+            f["assignee"] = a["assignee"]
+        f["claimed_at"] = now() if f["assignee"] else None
     if n in ["restore_finding", "archive_finding"]:
         f["archived"] = now() if n.startswith("archive") else None
     keys = [
@@ -644,4 +701,4 @@ def finding(p, n, a, user, lead):
             )
         )
     )
-    return pack(f, "id", "number", "version", "missing", "assignee")
+    return pack(f, "id", "number", "version", "missing", "assignee", "claimed_at")

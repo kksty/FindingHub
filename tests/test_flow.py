@@ -28,7 +28,13 @@ def hub():
             "18765",
             "--no-access-log",
         ],
-        env={**os.environ, "ADMIN_PASSWORD": test_password, "LOGIN_LIMIT": "100"},
+        # This isolated test process handles the whole suite from a single IP.
+        env={
+            **os.environ,
+            "ADMIN_PASSWORD": test_password,
+            "LOGIN_LIMIT": "100",
+            "RATE_LIMIT": "1800",
+        },
     )
     try:
         with httpx.Client(base_url=url, trust_env=False) as c:
@@ -356,7 +362,7 @@ def test_browser(hub, tmp_path):
         )["id"]
         api("update_finding", finding_id=fid, expected_version=1, content="补充说明")
         page.locator("nav button").nth(3).click()
-        page.get_by_placeholder("批次名称或负责人").fill("纯标题批次")
+        page.get_by_placeholder("报告名称或负责人").fill("纯标题批次")
         row = page.locator(".batch-row").filter(has_text="纯标题批次")
         row.get_by_text("未写 1", exact=False).wait_for()
         row.get_by_role("button", name="查看", exact=True).click()
@@ -370,6 +376,17 @@ def test_browser(hub, tmp_path):
         deliver.click()
         row.get_by_text("全部已交付").wait_for()
         assert api("get_report", report_id=rid)["items"][0]["revision"] == 2
+        page.keyboard.press("Escape")
+        page.locator(".el-dialog:visible").wait_for(state="hidden")
+        page.locator("nav button").nth(1).click()
+        current = page.locator(".el-table__row").filter(has_text="纯标题示例")
+        current.get_by_role("button", name="领取", exact=True).click()
+        current.get_by_text("已领取", exact=True).wait_for()
+        current.locator('input[type="checkbox"]').check()
+        page.get_by_role("button", name="登记已写", exact=True).click()
+        page.get_by_placeholder("报告成品名称").fill("本地成品")
+        page.get_by_role("button", name="确认登记已写报告").click()
+        current.get_by_text("已写", exact=True).wait_for()
         browser.close()
     result = asyncio.run(
         remote(keys[0], handoff["tool"], **handoff["arguments"], idempotency_key=uid())
@@ -728,7 +745,24 @@ def test_web_team(hub, tmp_path):
         second.get_by_text("订单资料复核", exact=True).first.wait_for()
         page.locator("nav button").first.click()
         page.get_by_text("订单资料复核", exact=True).first.wait_for()
-        page.locator(".el-table").get_by_text("未安排", exact=True).first.wait_for()
+        page.locator(".el-table").get_by_text("待领取", exact=True).first.wait_for()
+        record = page.locator(".el-table__row").filter(has_text="订单资料复核")
+        record.get_by_role("button", name="领取", exact=True).click()
+        record.get_by_text("已领取", exact=True).wait_for()
+        record.locator('input[type="checkbox"]').check()
+        page.get_by_role("button", name="转交", exact=True).click()
+        page.locator(".el-dialog:visible .el-select__input").click()
+        page.locator(".el-select-dropdown__item:visible").filter(
+            has_text=username
+        ).last.click()
+        page.get_by_placeholder("转交理由").fill("同事继续写")
+        page.get_by_role("button", name="确认转交给成员").click()
+        record.get_by_text(username, exact=True).wait_for()
+        record.locator('input[type="checkbox"]').check()
+        page.get_by_role("button", name="管理员回收").click()
+        page.get_by_placeholder("归还理由", exact=False).fill("调整安排")
+        page.get_by_role("button", name="确认归还或回收").click()
+        record.get_by_text("待领取", exact=True).wait_for()
         page.get_by_role("button", name="批量导入").click()
         page.locator(".el-drawer textarea").first.fill(
             '[{"title":"订单资料复核","content":"same title"},{"content":"![a](missing.png)"}]'
@@ -1313,6 +1347,28 @@ def test_workspace_skill(hub, tmp_path):
     assert other("call", "get_activity", body=dict(client="rest/FindingHub-Skill"))[
         "items"
     ]
+    assert other("call", "search_findings", body=dict(queue="available"))["total"] == 1
+    claimed = other(
+        "call",
+        "claim_finding",
+        body=dict(finding_id=fid, expected_version=1, idempotency_key=uid()),
+    )
+    result = other(
+        "call",
+        "record_written_report",
+        body=dict(
+            name="本机成品",
+            finding_ids=[fid],
+            expected_versions={fid: claimed["version"]},
+            idempotency_key=uid(),
+        ),
+    )
+    assert (
+        other("call", "get_report", body=dict(report_id=result["id"]))["items"][0][
+            "status"
+        ]
+        == "drafted"
+    )
     run("logout")
     run("status", fail=True)
     provider = (
@@ -1441,3 +1497,147 @@ def test_optional_evidence_and_batch_versions(hub):
     )
     assert api("get_statistics")["incomplete"] == before
     assert api("search_findings", report_id=r, queue="incomplete")["total"] == 0
+
+
+def test_pool_handoff(hub):
+    _, users, keys, _, pid, api = hub
+    member = keys[1]
+    a, b, c, d = [
+        api("create_finding", title="分工演示" + str(i))["id"] for i in range(4)
+    ]
+    old = api("create_report", name="旧计划", purpose="regular", finding_ids=[a, b])[
+        "id"
+    ]
+
+    def queue(q, key=member):
+        return {
+            i["id"]
+            for i in api("search_findings", key, keyword="分工演示", queue=q)["items"]
+        }
+
+    def entries(ids, ver, **extra):
+        return [dict(finding_id=i, expected_version=ver, **extra) for i in ids]
+
+    assert queue("available") == {a, b, c, d}
+    api("batch_manage_findings", member, action="claim", items=entries([a, b, c, d], 1))
+    assert queue("claimed") == {a, b, c, d}
+    api(
+        "update_report_status",
+        report_id=old,
+        expected_version=1,
+        status="drafted",
+        code=409,
+    )
+    args = dict(name="成品一", finding_ids=[a, c], expected_versions={a: 2, c: 2})
+    api("record_written_report", code=403, **args)
+    api(
+        "record_written_report",
+        member,
+        409,
+        **{**args, "expected_versions": {a: 2, c: 1}},
+    )
+    assert api("get_report", report_id=old)["version"] == 1
+    token = uid()
+    rec = asyncio.run(
+        remote(
+            member,
+            "record_written_report",
+            project_id=pid,
+            idempotency_key=token,
+            **args,
+        )
+    )
+    assert (
+        api("record_written_report", member, idempotency_key=token, **args)["id"]
+        == rec["id"]
+    )
+    api("record_written_report", member, 409, **args)
+    assert queue("claimed") == {b, d}
+    assert queue("review") == {a, c}
+    assert any(
+        r["id"] == rec["id"] and r["created_at"] for r in api("list_reports")["items"]
+    )
+    api("release_finding", member, 409, finding_id=a, expected_version=2)
+    api("release_finding", code=403, finding_id=b, expected_version=2)
+    api("release_finding", member, finding_id=b, expected_version=2)
+    assert queue("available") == {b}
+    previous = api("get_report", report_id=old)
+    assert (
+        previous["cancelled"] and previous["history"][-1]["items"][0]["finding_id"] == b
+    )
+    api("claim_finding", finding_id=b, expected_version=3)
+    api(
+        "release_finding",
+        member,
+        403,
+        finding_id=b,
+        expected_version=4,
+        reason="not mine",
+    )
+    api(
+        "assign_finding",
+        member,
+        403,
+        finding_id=b,
+        expected_version=4,
+        reason="not mine",
+        assignee=users[1],
+    )
+    api(
+        "batch_manage_findings",
+        member,
+        action="assign",
+        items=entries([d], 2, assignee="admin", reason="交接"),
+    )
+    assert queue("claimed", keys[0]) == {b, d}
+    api(
+        "batch_manage_findings",
+        action="assign",
+        items=entries([d], 3, assignee=users[1], reason="调整"),
+    )
+    api(
+        "batch_manage_findings",
+        action="release",
+        items=entries([d], 4, reason="人员调整"),
+    )
+    assert queue("available") == {d}
+    api(
+        "update_report_status",
+        member,
+        report_id=rec["id"],
+        expected_version=rec["version"],
+        status="delivered",
+        confirm=True,
+    )
+    assert not queue("review")
+    api("claim_finding", member, 409, finding_id=a, expected_version=2)
+
+
+def test_stale_claim_scope():
+    from backend.db import now
+    from backend.service import search
+
+    f = dict(
+        id="a",
+        title="demo",
+        number="F",
+        created_at=now(-12),
+        claimed_at=now(-8),
+        assignee="writer",
+        archived=None,
+        merged_into=None,
+        discoveries=[],
+        tags=[],
+        attachment_ids=[],
+        retests=[],
+        relations=[],
+    )
+    p = dict(findings={"a": f}, reports={})
+
+    def stale(user, admin=False):
+        return search(p, dict(queue="stale"), user, lead=admin)["total"]
+
+    assert stale("writer") == stale("owner", True) == 1
+    assert not stale("other")
+    f["claimed_at"] = now()
+    assert not stale("writer")

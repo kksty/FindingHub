@@ -62,7 +62,7 @@ types = {
     "filters": dict,
     "period": Literal["month", "week", "today"],
     "expected_versions": dict[str, int],
-    "action": Literal["claim", "release", "archive", "restore"],
+    "action": Literal["claim", "release", "assign", "archive", "restore"],
     "items": list[dict],
     "purpose": Literal["regular", "urgent", "summary", "retest"],
     "status": Literal["planned", "drafted", "delivered", "cancelled"],
@@ -88,7 +88,7 @@ for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢
     )
 register(
     "search_findings",
-    "摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
+    "直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
     "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?",
 )
 register(
@@ -124,10 +124,18 @@ for op in ["create", "update"]:
     )
 for op, label in zip(
     ["claim", "release", "archive", "restore", "assign"],
-    ["认领", "释放", "归档", "恢复", "负责人改派"],
+    [
+        "从库中领取未写项",
+        "归还未写项并移出常规计划，管理员回收他人认领须填 reason",
+        "归档",
+        "恢复",
+        "本人或管理员转交未写项给项目成员",
+    ],
 ):
     write(
-        op + "_finding", label, change + ("assignee reason" if op == "assign" else "")
+        op + "_finding",
+        label,
+        change + {"assign": "assignee reason", "release": "reason?"}.get(op, ""),
     )
 write("add_discovery", "追加原始贡献", change + "content source_ref? discovered_by?")
 write(
@@ -161,6 +169,11 @@ register(
     "get_export",
     "轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证",
     "export_id",
+)
+write(
+    "record_written_report",
+    "本地写完直接登记常规报告，不用预建批次。仅传本人已领取且实际写入的编号 ID 和取材时的版本映射，自动记录已写，移出旧常规计划。不交付",
+    "name finding_ids expected_versions",
 )
 write(
     "create_report",
@@ -226,7 +239,7 @@ register("get_statistics", "项目库存、贡献与交付数量")
 
 write(
     "batch_manage_findings",
-    "原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version",
+    "批量 claim 领取、release 归还、assign 转交、archive 归档或 restore 恢复。每项含 finding_id 和 expected_version，改派需 assignee 和 reason，管理员回收他人需 reason",
     "action items dry_run? partial?",
 )
 
@@ -261,7 +274,7 @@ def output_schema(name):
     if name == "get_context":
         fields = "user name admin default_project_id max_bytes timezone"
     if name == "get_statistics":
-        fields = "unique contributions notified delivered unscheduled claimed review duplicate due retest overdue incomplete trend"
+        fields = "unique contributions notified delivered unscheduled available stale claimed review duplicate due retest overdue incomplete trend"
     if name == "get_project" or name in [
         "update_project",
         "archive_project",
@@ -296,7 +309,7 @@ def output_schema(name):
     def datatype(k):
         if (
             k
-            in "total version target_version max_bytes unique contributions notified delivered unscheduled claimed review duplicate due retest overdue incomplete progress".split()
+            in "total version target_version max_bytes unique contributions notified delivered unscheduled available stale claimed review duplicate due retest overdue incomplete progress".split()
         ):
             return "integer"
         if k in "admin cancelled deleted ready".split():
@@ -336,6 +349,7 @@ def tool_description(name):
             "filters": {"mine": True, "unclaimed": True},
             "items": [{"finding_id": "ID", "expected_version": 1}],
             "finding_ids": ["ID"],
+            "expected_versions": {"ID": 1},
             "purpose": "regular",
             "status": "drafted",
             "action": "claim",

@@ -2,6 +2,8 @@
 
 [中文快速开始](README.zh-CN.md) · [API map](docs/API.md) · [Validation and limitations](docs/STATUS.md)
 
+Claim directly from the shared pool. The workspace Skill can record a completed report with `record_written_report` without creating a batch first. Unwritten items can be returned or transferred. Administrators can reclaim them with a reason. Seven-day reminders never release work automatically.
+
 Evidence is optional. A title, text or attachment is sufficient to register a finding. Report batches keep their pinned revisions until explicitly refreshed.
 
 A shared ledger for findings, evidence and revision-pinned report batches. Bring your own MCP client and keep report generation local. No model key required.

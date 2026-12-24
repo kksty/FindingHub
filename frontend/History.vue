@@ -15,9 +15,9 @@ const actions: Record<string, string> = {
   create_finding: "登记漏洞",
   update_finding: "编辑资料",
   restore_revision: "恢复修订",
-  claim_finding: "认领",
-  assign_finding: "改派",
-  release_finding: "释放",
+  claim_finding: "领取",
+  assign_finding: "转交",
+  release_finding: "归还或回收",
   archive_finding: "归档",
   restore_finding: "恢复",
   get_finding: "查看详情",
@@ -26,6 +26,7 @@ const actions: Record<string, string> = {
   link_findings: "关联记录",
   merge_findings: "合并",
   undo_merge: "撤销合并",
+  record_written_report: "登记已写报告",
   batch_manage_findings: "批量协作",
   batch_update_findings: "批量编辑",
   batch_create_findings: "批量登记",
@@ -143,15 +144,15 @@ function stamp(value: string) {
         <el-button @click="emit('open', s.id)">查看原记录</el-button>
       </div>
     </el-collapse-item>
-    <el-collapse-item title="写作批次">
-      <p v-if="!finding.report_history.length">尚未加入批次</p>
+    <el-collapse-item title="报告记录">
+      <p v-if="!finding.report_history.length">尚无报告记录</p>
       <div v-for="r in finding.report_history" class="person">
         <b>{{ r.name }}</b>v{{ r.revision }} · {{ r.owner }} ·
         {{
           r.cancelled && r.status !== "delivered" ? "已取消" : states[r.status]
         }}
         {{ stamp(r.delivered_at)
-        }}<el-button @click="emit('report', r.id)">查看批次</el-button>
+        }}<el-button @click="emit('report', r.id)">查看报告</el-button>
       </div>
     </el-collapse-item>
     <el-collapse-item title="复测记录">

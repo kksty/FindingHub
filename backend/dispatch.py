@@ -2,7 +2,7 @@ from .db import digest
 from .imports import manage_import, evidence
 from .repository import preferences
 from sqlalchemy import delete, insert
-from backend.db import Event, Receipt, engine, Session
+from backend.db import Event, Receipt, engine, Session, User
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .repository import fetch, save, mine, sync, split
 import json
@@ -137,6 +137,16 @@ def _execute(n, args, key, client):
                 if receipt:
                     check(receipt.hash == fingerprint, "idempotency_conflict", 409)
                     return receipt.result
+            if n == "assign_finding" or (
+                n == "batch_manage_findings" and a.get("action") == "assign"
+            ):
+                targets = [a] if n == "assign_finding" else a["items"]
+                check(0 < len(targets) <= 100)
+                for target in targets:
+                    name = target.get("assignee")
+                    check(isinstance(name, str) and name in p["members"])
+                    account = s.get(User, name)
+                    check(account and not account.disabled, "inactive_member", 409)
             if n == "get_context":
                 out = dict(
                     user=user,
@@ -225,7 +235,7 @@ def _execute(n, args, key, client):
             elif n == "find_duplicates":
                 out = find_duplicates(p["findings"], a)
             elif n == "search_findings":
-                out = search(p, a, user)
+                out = search(p, a, user, lead=lead)
             elif n == "get_statistics":
                 fs = list(p["findings"].values())
                 from datetime import datetime, timedelta
@@ -244,7 +254,7 @@ def _execute(n, args, key, client):
                     contributions=sum(len(f["discoveries"]) for f in fs),
                     notified=sum(bool(f.get("notified_at")) for f in fs),
                 )
-                search(p, {}, user, counts=out)
+                search(p, {}, user, counts=out, lead=lead)
             elif n == "get_activity":
                 q = select(Event).where(Event.project == pid)
                 for k, column in [
@@ -315,6 +325,20 @@ def _execute(n, args, key, client):
                 save(s, row, p)
             if write:
                 s.add(Receipt(id=h, hash=fingerprint, result=out))
+            if n == "record_written_report":
+                for fid in a["finding_ids"]:
+                    s.add(
+                        Event(
+                            id=uid(),
+                            user=user,
+                            client=client,
+                            project=pid,
+                            action=n,
+                            resource=fid,
+                            time=now(),
+                            result="ok",
+                        )
+                    )
             if write and (
                 n.startswith("batch_") or n in ("resume_import", "retry_import")
             ):

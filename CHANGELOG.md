@@ -1,5 +1,7 @@
 # Unreleased
 
+- Claim directly from the pool, hand off unfinished work, return it or reclaim it as an administrator. Surface seven-day reminders and record completed writing without a manual planning step.
+
 - Made evidence optional, added title-only findings, import filters, dashboard alerts and report progress summaries. Report reads now load only the requested batch or a compact list. Refreshing a pinned item can check the expected finding version.
 
 - Simplified reporting to planned → drafted → delivered. Existing reviewed items remain undelivered and retain their history.

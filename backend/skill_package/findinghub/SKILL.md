@@ -1,6 +1,6 @@
 ---
 name: findinghub
-description: 在当前报告项目中，用户提到 FindingHub、Hub 台账、提供 FindingHub 清单，或在已关联 Hub 批次的对话中续写、询问进度、反馈审核或交付时，用于查询记录、核对证据、取回报告素材和按要求更新进度。普通写代码或纯本地写作无需连接。
+description: 在当前报告项目中，用户提到 FindingHub、Hub 台账、提供 FindingHub 清单，或在已关联 Hub 的对话中领取、续写、归还、转交、询问进度、反馈审核或交付时，用于查询记录、核对证据、取回报告素材和按要求更新进度。普通写代码或纯本地写作无需连接。
 ---
 
 # 在报告工作区使用 FindingHub
@@ -14,16 +14,26 @@ description: 在当前报告项目中，用户提到 FindingHub、Hub 台账、�
 5. 按用户指定模板或已有报告 Skill 在报告项目内生成成品。按下方规则主动提醒并同步进度。默认不向外发送。
 6. 仅在用户要求入库时上传所选片段。用 `hub --project 项目ID upload 本地相对路径 附件相对路径` 上传授权原件，取回 attachment_id。批量操作先 preview_import，核对重复、缺件和范围后 create_import，再分段 resume_import。每个独立写操作使用唯一 idempotency_key，网络重试沿用原键，版本冲突先重读，禁止自动覆盖。
 
+## 默认从漏洞池领取，写完再登记
+
+用户说「从 Hub 商城领取 5 条，用我的模板写报告」时，按以下步骤做，不要求用户建批次、起批次名或单独点开关。仅查询、下载或要求只在本地写作时不修改进度。
+
+1. 用 search_findings 的 queue=available 查项目待领取项。续写本人未写项用 queue=claimed。只有明确限定本人提交或发现的库存才加 mine=true。按用户指定范围选择，数量不足如实说明，不替换用户指定编号。多条分组每次最多 100 条。
+2. 用 batch_manage_findings 传 action=claim，items 每项含 finding_id 和 expected_version。只领取用户授权的条目。已是本人领取的跳过。冲突时重查归属，不抢别人的条目。以领取返回的新版 version 建立 expected_versions，调用 export_findings 取材。不要继续使用领取前的版本号。
+3. 在报告工作区生成并检查成品。用户要求从 Hub 领取并写报告时，默认同步写作结果，明确要求不同步时遵从。用 record_written_report 一次传 name（成品名称）、finding_ids（实际写入的 ID）、expected_versions（对应取材版本映射）、project_id 和 idempotency_key。无需先 create_report。已有常规计划中的这些未写项会移出，原计划保留历史。用户明确要求续写指定计划时按下方原批次规则处理，避免重复登记。
+4. 记录返回的报告 ID 和版本。失败或无成品不登记，冲突时保留本地成品并提示核对。部分完成时告知已写与未写编号。剩余项默认保留领取，用户说归还才用 action=release。转交用 action=assign，每项带 assignee 和 reason。管理员回收他人未写项用 action=release，每项必须带 reason。都传当前 finding_id 和 expected_version。
+5. 询问待办时可用 queue=stale 查看领取满 7 天仍未写的项。普通成员看本人，管理员看全项目。只提醒，不自动回收。用户说「昨天那份交了」时结合项目、本人、报告名、created_at 和用户时区用 list_reports 定位，并用 get_report 核对范围。唯一匹配时按交付规则直接登记，有多个候选时只问是哪份。
+
 ## 无证据也能工作
 
 登记时标题、正文、附件任选一项。没有截图或复现材料时，不催补、不降级、不跳过。仅有标题也能先入库，写报告时只陈述已知事实，不能据此编造影响、验证结果或截图。只有用户的模板确实需要某项事实且现有资料无法支持时，才指出具体缺口。check_evidence 的 ready 只表示附件检查结果，不能证明漏洞已验证。
 
 ## 批次对话与提醒
 
-只在处理相关 Hub 批次时提醒。沿用对话里已确定的项目和批次。新会话可通过 list_reports 定位用户提到的批次，重名或范围不明确就只问缺少的信息。用 get_report 读取最新条目和版本，已取消的批次停止写入。不要靠聊天记忆推算状态。比较条目 revision 和 current_version，有差异时提示批次仍引用旧版。用户要求换版时才用 update_report_items，外层 expected_version 传批次版本，条目内传 refresh=true 和 expected_version=current_version。刷新后重新取材，已写内容需核对。
+只在处理相关 Hub 报告时提醒。沿用对话里已确定的项目和批次。新会话可通过 list_reports 定位用户提到的批次，重名或范围不明确就只问缺少的信息。用 get_report 读取最新条目和版本，已取消的批次停止写入。不要靠聊天记忆推算状态。比较条目 revision 和 current_version，有差异时提示批次仍引用旧版。用户要求换版时才用 update_report_items，外层 expected_version 传批次版本，条目内传 refresh=true 和 expected_version=current_version。刷新后重新取材，已写内容需核对。
 
 - 续写或问进度时，简报项目、批次、未写、已写待交付和已交付数量，优先指出未写编号、缺件和下一步。只查进度或下载资料不改状态。
-- 写完后核对成品。已获同步授权时，用 update_report_items 将实际写入的 planned 条目标记 drafted。未授权时一次问清「写好了 3 条，要把这 3 条记为已写吗？」失败、缺件而跳过的条目保持原状，说明原因。区分本地写完和 Hub 登记成功。
+- 续写指定批次时，写完后核对成品。已获同步授权时，用 update_report_items 将实际写入的 planned 条目标记 drafted。未授权时一次问清「写好了 3 条，要把这 3 条记为已写吗？」失败、缺件而跳过的条目保持原状，说明原因。区分本地写完和 Hub 登记成功。
 - 全部写完后提醒一次「交给客户后，告诉我‘第三批已经交了’就行。」用户说「审核通过了」「准备发」时保持已写，不要求登记审核。同一会话进度没变时不重复催促。
 - 用户明确说「第三批已经交了」且范围清楚，直接登记 delivered，传 confirm=true，不再追问。整批剩余项全是 drafted 时用 update_report_status。只交了部分时用 update_report_items 处理指定的 drafted 条目。跳过已交付项。若所说范围内还存在 planned，先列编号核实实际写入范围，不代填、不跳步。
 - 写入带上最新 expected_version，成功后复查 get_report，简短说明本次变更和剩余项。已经全部交付时只报结果，不再提醒或重复写入。

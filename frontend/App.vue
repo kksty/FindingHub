@@ -24,10 +24,10 @@ import {
 import { ref, onMounted, computed } from "vue";
 import { ElMessage } from "element-plus";
 import { Search, Plus } from "@element-plus/icons-vue";
-const pages = ["我的工作", "漏洞池", "重复审核", "报告批次", "设置"],
+const pages = ["我的工作", "漏洞池", "疑似重复", "报告记录", "设置"],
   icons = [LayoutDashboard, ShieldAlert, GitCompare, NotebookTabs, Settings2];
 const badges: any = {
-  unscheduled: Inbox,
+  available: Inbox,
   claimed: UserRound,
   review: ClipboardCheck,
   duplicate: GitCompare,
@@ -50,8 +50,8 @@ const purposes: any = {
 };
 
 const queues = {
-  unscheduled: "未安排常规写作",
-  claimed: "我认领的",
+  available: "待领取",
+  claimed: "我领取的未写项",
   review: "常规已写待交付",
   duplicate: "疑似重复",
   due: "通报临期",
@@ -232,6 +232,12 @@ async function api(n: string, a: any = {}, write = false) {
           already_merged: "该记录已合并，请刷新",
           password_length: "密码长度应为 8 到 256 位",
           invalid_transition: "请先登记已写，退回已安排时请填写理由",
+          inactive_member: "接手账号已停用，请选择其他成员",
+          claimed_by_other: "有条目已由其他成员领取，请由领取人登记或先转交",
+          already_claimed: "已被领取或不可用，请刷新后重选",
+          already_written: "已写或已交付的记录不能再次领取或归还",
+          not_claimed: "这条记录已无人领取，请刷新后重选",
+          selection_mismatch: "请核对所选记录及版本",
           locked: "此批次已交付或已取消，请刷新后查看",
           empty_finding: "请填写标题、正文或添加附件，任选一项即可",
           invalid: "请检查输入内容",
@@ -372,6 +378,7 @@ const visibleReports = computed(() =>
     .sort(
       (a, b) =>
         Number(closed(a)) - Number(closed(b)) ||
+        (b.created_at || "").localeCompare(a.created_at || "") ||
         a.name.localeCompare(b.name, "zh-CN", { numeric: true }),
     ),
 );
@@ -604,6 +611,98 @@ async function act(n: string, f: any, extra: any = {}) {
   detail.value = null;
   await load();
 }
+function unfinished(f: any) {
+  return (
+    !f.archived &&
+    !f.merged_into &&
+    ["unscheduled", "planned"].includes(f.writing_status)
+  );
+}
+const mineSelected = computed(
+  () =>
+    selected.value.length > 0 &&
+    selected.value.every((f) => unfinished(f) && f.assignee === me.value.user),
+);
+const manageable = computed(() =>
+  selected.value.every(
+    (f) =>
+      unfinished(f) &&
+      f.assignee &&
+      (me.value.admin || f.assignee === me.value.user),
+  ),
+);
+const taskDialog = ref(""),
+  taskName = ref(""),
+  taskReason = ref(""),
+  submitting = ref(false);
+const taskTitles: Record<string, string> = {
+  release: "归还或回收",
+  assign: "转交给成员",
+  written: "登记已写报告",
+};
+const taskRows = ref<any[]>([]);
+function startTask(kind: string, f?: any) {
+  taskRows.value = f ? [f] : [...selected.value];
+  taskName.value = "";
+  taskReason.value = "";
+  taskDialog.value = kind;
+}
+async function submitTask() {
+  if (submitting.value) return;
+  const rows = taskRows.value,
+    action = taskDialog.value,
+    reason = taskReason.value.trim(),
+    name = taskName.value.trim();
+  if (action === "written" && !name) return ElMessage.warning("请填写成品名称");
+  if (action === "assign" && !name) return ElMessage.warning("请选择接手人");
+  if (
+    (action === "assign" || rows.some((f) => f.assignee !== me.value.user)) &&
+    !reason
+  )
+    return ElMessage.warning("请填写转交或回收理由");
+  submitting.value = true;
+  try {
+    if (action === "written") {
+      await api(
+        "record_written_report",
+        {
+          name,
+          finding_ids: rows.map((f) => f.id),
+          expected_versions: Object.fromEntries(
+            rows.map((f) => [f.id, f.version]),
+          ),
+        },
+        true,
+      );
+    } else {
+      await api(
+        "batch_manage_findings",
+        {
+          action,
+          items: rows.map((f) => ({
+            finding_id: f.id,
+            expected_version: f.version,
+            reason: reason || undefined,
+            assignee: action === "assign" ? name : undefined,
+          })),
+        },
+        true,
+      );
+    }
+    taskDialog.value = "";
+    detail.value = null;
+    ElMessage.success(
+      action === "written"
+        ? "已登记报告，尚未交付"
+        : action === "release"
+          ? "已归还到漏洞池"
+          : "已转交",
+    );
+    await load();
+  } finally {
+    submitting.value = false;
+  }
+}
 async function bulk(n: string) {
   const data = {
     action: n.split("_")[0],
@@ -615,7 +714,13 @@ async function bulk(n: string) {
   await api("batch_manage_findings", { ...data, dry_run: true }, true);
   if (
     confirm(
-      "确认批量操作这 " +
+      "确认批量" +
+        (n === "claim_finding"
+          ? "领取"
+          : n === "archive_finding"
+            ? "归档"
+            : "恢复") +
+        "这 " +
         data.items.length +
         " 条记录？" +
         selected.value.map((f) => f.number).join("、"),
@@ -1141,9 +1246,13 @@ const confirm = window.confirm.bind(window),
           </div>
           <article
             class="work-next"
-            v-if="openReports.length || stats.incomplete"
+            v-if="openReports.length || stats.incomplete || stats.stale"
           >
             <b>继续工作</b>
+            <button v-if="stats.stale" @click="go(1, 'stale')">
+              {{ me.admin ? "全项目" : "我的" }}领取满 7 天未写
+              {{ stats.stale }} <ArrowUpRight :size="14" />
+            </button>
             <button
               v-if="openReports.length"
               @click="
@@ -1151,7 +1260,7 @@ const confirm = window.confirm.bind(window),
                 batchFilter = 'open';
               "
             >
-              进行中批次 {{ openReports.length }} <ArrowUpRight :size="14" />
+              进行中报告 {{ openReports.length }} <ArrowUpRight :size="14" />
             </button>
             <button v-if="stats.incomplete" @click="go(1, 'incomplete')">
               待核对附件 {{ stats.incomplete }} <ArrowUpRight :size="14" />
@@ -1180,6 +1289,10 @@ const confirm = window.confirm.bind(window),
                 :key="k"
                 :label="label"
                 :value="k" /><el-option
+                label="领取满 7 天未写"
+                value="stale" /><el-option
+                label="未安排常规写作"
+                value="unscheduled" /><el-option
                 label="通报逾期"
                 value="overdue" /><el-option
                 label="资料不完整"
@@ -1213,8 +1326,11 @@ const confirm = window.confirm.bind(window),
                 value="month" /></el-select
             ><small v-if="filter.period">按 {{ project.timezone }} 统计</small>
             <el-select
-              v-for="(label, k) in { created_by: '提交人', assignee: '认领人' }"
+              v-for="(label, k) in { created_by: '提交人', assignee: '领取人' }"
               clearable
+              filterable
+              allow-create
+              default-first-option
               :placeholder="label"
               v-model="filter[k]"
               ><el-option
@@ -1232,13 +1348,13 @@ const confirm = window.confirm.bind(window),
             <el-select
               clearable
               v-model="filter.report_status"
-              placeholder="排期状态"
+              placeholder="常规报告状态"
               ><el-option v-for="(v, k) in states" :value="k" :label="v"
             /></el-select>
             <el-select
               clearable
               v-model="filter.report_id"
-              placeholder="报告批次"
+              placeholder="报告记录"
               ><el-option v-for="r in reports" :value="r.id" :label="r.name"
             /></el-select>
             <el-date-picker
@@ -1262,36 +1378,77 @@ const confirm = window.confirm.bind(window),
           </div>
           <div class="bar" v-if="ids.length">
             跨页已选 {{ ids.length }} 条
+            <small v-if="ids.length > 100"
+              >每次最多处理 100 条，请缩小选择范围</small
+            >
+            <small
+              v-else-if="
+                !manageable &&
+                !selected.every((f) => unfinished(f) && !f.assignee)
+              "
+              >领取、归还和登记已写时，请分开选择待领取项与本人未写项</small
+            >
             <el-button @click="checkEvidence()">证据检查</el-button
             ><el-button type="primary" @click="shareSelection()"
               >复制给 Agent</el-button
             >
             <el-button @click="load(false, true)">清空</el-button>
             <template v-if="canWrite">
-              <el-button @click="bulk('claim_finding')">认领</el-button
+              <el-button
+                v-if="selected.every((f) => unfinished(f) && !f.assignee)"
+                :disabled="ids.length > 100"
+                type="primary"
+                @click="bulk('claim_finding')"
+                >领取</el-button
+              >
+              <el-button
+                v-if="mineSelected"
+                :disabled="ids.length > 100"
+                type="primary"
+                @click="startTask('written')"
+                >登记已写</el-button
+              >
+              <el-button
+                v-if="manageable"
+                :disabled="ids.length > 100"
+                @click="startTask('release')"
+                >{{ mineSelected ? "归还" : "管理员回收" }}</el-button
+              >
+              <el-button
+                v-if="manageable"
+                :disabled="ids.length > 100"
+                @click="startTask('assign')"
+                >转交</el-button
               ><el-button @click="bulk('archive_finding')">归档</el-button
               ><el-button @click="bulk('restore_finding')">恢复</el-button
               ><el-button @click="download('export_findings', selection)"
                 >下载原始资料</el-button
               >
-              <el-select v-model="purpose"
-                ><el-option
-                  v-for="(v, k) in {
-                    regular: '常规',
-                    urgent: '紧急通报',
-                    summary: '汇总',
-                    retest: '复测',
-                  }"
-                  :value="k"
-                  :label="v" /></el-select
-              ><el-select placeholder="加入已有批次" @change="appendToReport"
-                ><el-option
-                  v-for="r in openReports.filter(
-                    (x) => x.count + selected.length <= 100,
-                  )"
-                  :label="r.name"
-                  :value="r.id" /></el-select
-              ><el-button @click="batch">新建批次</el-button></template
+              <details class="manual-plan">
+                <summary>手动安排报告（可选）</summary>
+                <div class="bar">
+                  <el-select v-model="purpose"
+                    ><el-option
+                      v-for="(v, k) in {
+                        regular: '常规',
+                        urgent: '紧急通报',
+                        summary: '汇总',
+                        retest: '复测',
+                      }"
+                      :value="k"
+                      :label="v" /></el-select
+                  ><el-select
+                    placeholder="加入已有批次"
+                    @change="appendToReport"
+                    ><el-option
+                      v-for="r in openReports.filter(
+                        (x) => x.count + selected.length <= 100,
+                      )"
+                      :label="r.name"
+                      :value="r.id" /></el-select
+                  ><el-button @click="batch">新建批次</el-button>
+                </div>
+              </details></template
             >
           </div>
           <el-table
@@ -1341,17 +1498,40 @@ const confirm = window.confirm.bind(window),
                 }}</template
               ></el-table-column
             >
-            <el-table-column label="排期"
+            <el-table-column label="写作进度" width="110"
               ><template #default="{ row }"
                 ><el-tag effect="light">{{
-                  states[row.report_status]
+                  !filter.report_id && unfinished(row)
+                    ? row.assignee
+                      ? "已领取"
+                      : "待领取"
+                    : states[row.report_status]
                 }}</el-tag></template
               ></el-table-column
             >
-            <el-table-column label="认领人"
-              ><template #default="{ row }">{{
-                row.assignee || "未认领"
-              }}</template></el-table-column
+            <el-table-column label="领取人" width="128"
+              ><template #default="{ row }">
+                <el-button
+                  v-if="canWrite && unfinished(row) && !row.assignee"
+                  link
+                  type="primary"
+                  :disabled="!!ids.length"
+                  @click="act('claim_finding', row)"
+                  >领取</el-button
+                >
+                <span
+                  v-else
+                  :title="
+                    row.claimed_at
+                      ? new Date(row.claimed_at).toLocaleString()
+                      : ''
+                  "
+                  >{{ row.assignee || "—" }}</span
+                >
+                <el-tag v-if="row.stale" size="small" type="warning"
+                  >满 7 天</el-tag
+                >
+              </template></el-table-column
             >
             <el-table-column label="附件" width="108"
               ><template #default="{ row }"
@@ -1388,19 +1568,19 @@ const confirm = window.confirm.bind(window),
       <article v-else-if="page === 3">
         <el-empty
           v-if="!reports.length"
-          description="在漏洞池选择记录后创建批次"
+          description="从漏洞池领取，写完后由 Agent 自动登记，也可以勾选已领取的漏洞登记已写"
         />
         <div class="bar" v-if="reports.length">
           <el-input
             v-model="batchQuery"
             clearable
             :prefix-icon="Search"
-            placeholder="批次名称或负责人"
+            placeholder="报告名称或负责人"
           />
           <el-select v-model="batchFilter" aria-label="批次筛选">
             <el-option
               v-for="(label, key) in {
-                all: '全部批次',
+                all: '全部报告',
                 open: '进行中',
                 mine: '我负责的进行中',
                 planned: '有未写条目',
@@ -1411,19 +1591,24 @@ const confirm = window.confirm.bind(window),
               :value="key"
             />
           </el-select>
-          <small>共 {{ visibleReports.length }} 批</small>
+          <small>共 {{ visibleReports.length }} 份</small>
           <div class="spacer" />
           <el-button @click="load()">刷新进度</el-button>
         </div>
         <el-empty
           v-if="reports.length && !visibleReports.length"
-          description="没有匹配的批次"
+          description="没有匹配的报告"
         />
         <div class="bar batch-row" v-for="r in visibleReports" :key="r.id">
           <div class="batch-info">
             <b>{{ r.name }}</b><small
               >{{ purposes[r.purpose] }} · 第 {{ r.round }} 轮 · {{ r.owner }} ·
-              {{ r.count }} 条</small
+              {{ r.count }} 条
+              {{
+                r.created_at
+                  ? " · " + new Date(r.created_at).toLocaleDateString()
+                  : ""
+              }}</small
             >
           </div>
           <div class="batch-counts">
@@ -1594,23 +1779,27 @@ const confirm = window.confirm.bind(window),
         <div class="bar" v-if="canWrite">
           <el-button @click="edit(detail)">编辑</el-button
           ><el-button
-            v-if="
-              (!detail.assignee && !detail.archived && !detail.merged_into) ||
-              detail.assignee === me.user
-            "
-            @click="
-              act(detail.assignee ? 'release_finding' : 'claim_finding', detail)
-            "
-            >{{ detail.assignee ? "释放" : "认领" }}</el-button
-          ><el-button
-            @click="
-              act('assign_finding', detail, {
-                assignee: prompt('用户 ID'),
-                reason: prompt('理由'),
-              })
-            "
-            >改派</el-button
+            v-if="unfinished(detail) && !detail.assignee"
+            @click="act('claim_finding', detail)"
+            >领取</el-button
           >
+          <template
+            v-if="
+              unfinished(detail) &&
+              detail.assignee &&
+              (detail.assignee === me.user || me.admin)
+            "
+          >
+            <el-button
+              v-if="detail.assignee === me.user"
+              @click="startTask('written', detail)"
+              >登记已写</el-button
+            >
+            <el-button @click="startTask('release', detail)">{{
+              detail.assignee === me.user ? "归还" : "管理员回收"
+            }}</el-button>
+            <el-button @click="startTask('assign', detail)">转交</el-button>
+          </template>
           <el-button
             @click="
               retest = {
@@ -1857,6 +2046,65 @@ const confirm = window.confirm.bind(window),
       ></el-dialog
     >
     <el-dialog
+      :model-value="!!taskDialog"
+      :title="taskTitles[taskDialog]"
+      width="min(530px,94vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      :show-close="!submitting"
+      :close-on-press-escape="!submitting"
+      @close="taskDialog = ''"
+    >
+      <div class="stack" v-if="taskDialog">
+        <small>共 {{ taskRows.length }} 条</small>
+        <div style="max-height: 190px; overflow: auto">
+          <div v-for="f in taskRows" :key="f.id">
+            {{ f.number }} · {{ f.title }} · v{{ f.version }} · {{ f.assignee }}
+          </div>
+        </div>
+        <template v-if="taskDialog === 'written'">
+          <p>
+            只登记已实际写入报告的条目，使用上列版本生成一份报告记录。未写计划中的对应条目将移出，不会登记交付。
+          </p>
+          <el-input
+            v-model="taskName"
+            placeholder="报告成品名称"
+            maxlength="180"
+          />
+        </template>
+        <template v-else>
+          <el-select
+            v-if="taskDialog === 'assign'"
+            v-model="taskName"
+            placeholder="选择接手人"
+            filterable
+          >
+            <el-option
+              v-for="id in Object.keys(project.members || {}).filter(
+                (id) => !taskRows.some((f) => f.assignee === id),
+              )"
+              :value="id"
+              :label="id"
+            />
+          </el-select>
+          <p v-else>
+            归还后其他成员可直接领取，对应未写项将移出常规计划，历史保留。
+          </p>
+          <el-input
+            v-model="taskReason"
+            :placeholder="
+              taskDialog === 'assign'
+                ? '转交理由'
+                : '归还理由（回收他人时必填）'
+            "
+          />
+        </template>
+        <el-button type="primary" :loading="submitting" @click="submitTask"
+          >确认{{ taskTitles[taskDialog] }}</el-button
+        >
+      </div>
+    </el-dialog>
+    <el-dialog
       :model-value="!!batchForm"
       @close="batchForm = null"
       title="新建报告批次"
@@ -1966,9 +2214,12 @@ const confirm = window.confirm.bind(window),
           <div v-for="h in report.history" class="person">
             {{ h.time.slice(0, 16).replace("T", " ") }} · {{ h.user }} ·
             {{
-              h.status === "reviewed"
-                ? "已审核（历史）"
-                : states[h.status] || h.action
+              ["release_finding", "record_written_report"].includes(h.action)
+                ? (h.action === "release_finding" ? "归还 " : "转入报告 ") +
+                  h.items.map((i) => i.number).join("、")
+                : h.status === "reviewed"
+                  ? "已审核（历史）"
+                  : states[h.status] || h.action
             }}
             {{ h.reason }}
           </div>

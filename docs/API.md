@@ -13,7 +13,7 @@
 |update_project|/api/v1/projects/update_project|修改项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|search_findings|/api/v1/findings/search_findings|摘要与总数，按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
+|search_findings|/api/v1/findings/search_findings|直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
 |find_duplicates|/api/v1/findings/find_duplicates|查询同项目未关联的候选，按正文、来源、标题和共同标签提供依据，默认20最多100。仅提示，需核对后再关联。只读。仅限授权范围|
 |get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
 |list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
@@ -24,11 +24,11 @@
 |update_finding|/api/v1/findings/update_finding|局部编辑并创建修订。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |batch_create_findings|/api/v1/findings/batch_create_findings|items 按单条参数填写，可带 client_ref，默认原子提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |batch_update_findings|/api/v1/findings/batch_update_findings|items 按单条参数填写，可带 client_ref，默认原子提交。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|claim_finding|/api/v1/findings/claim_finding|认领。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|release_finding|/api/v1/findings/release_finding|释放。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|claim_finding|/api/v1/findings/claim_finding|从库中领取未写项。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|release_finding|/api/v1/findings/release_finding|归还未写项并移出常规计划，管理员回收他人认领须填 reason。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |archive_finding|/api/v1/findings/archive_finding|归档。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_finding|/api/v1/findings/restore_finding|恢复。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|assign_finding|/api/v1/findings/assign_finding|负责人改派。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|assign_finding|/api/v1/findings/assign_finding|本人或管理员转交未写项给项目成员。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |add_discovery|/api/v1/findings/add_discovery|追加原始贡献。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |link_findings|/api/v1/findings/link_findings|记录关联或保留独立。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |merge_findings|/api/v1/findings/merge_findings|从属记录映射至 target_id，先 dry_run 再 confirm。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
@@ -40,6 +40,7 @@
 |prepare_download|/api/v1/uploads/prepare_download|申请短期同源下载地址，下载仍需认证。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |export_findings|/api/v1/exports/export_findings|仅打包所选漏洞原件。传入 expected_versions（漏洞 ID 到版本的映射）可阻止取回已变化的资料。需要写报告时由个人 Agent 在本地处理。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |get_export|/api/v1/exports/get_export|轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证。只读。仅限授权范围|
+|record_written_report|/api/v1/reports/record_written_report|本地写完直接登记常规报告，不用预建批次。仅传本人已领取且实际写入的编号 ID 和取材时的版本映射，自动记录已写，移出旧常规计划。不交付。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |create_report|/api/v1/reports/create_report|按当前版本原子组批，regular 为常规。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |list_reports|/api/v1/reports/list_reports|列出报告批次、轮次及 counts 中各阶段条数。只读。仅限授权范围|
 |get_report|/api/v1/reports/get_report|查批次条目，revision 为固定版本，current_version 为库存当前版本，版本不同时先核对。只读。仅限授权范围|
@@ -58,7 +59,7 @@
 |check_evidence|/api/v1/findings/check_evidence|按需检查引用和已有附件，证据可选，无附件不算缺件。支持漏洞列表或报告快照。只读。仅限授权范围|
 |get_activity|/api/v1/findings/get_activity|最近100次操作。只读。仅限授权范围|
 |get_statistics|/api/v1/findings/get_statistics|项目库存、贡献与交付数量。只读。仅限授权范围|
-|batch_manage_findings|/api/v1/findings/batch_manage_findings|原子批量认领、释放、归档或恢复，items 每项含 finding_id 与 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|batch_manage_findings|/api/v1/findings/batch_manage_findings|批量 claim 领取、release 归还、assign 转交、archive 归档或 restore 恢复。每项含 finding_id 和 expected_version，改派需 assignee 和 reason，管理员回收他人需 reason。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |list_views|/api/v1/findings/list_views|列出本人在当前项目保存的筛选条件。只读。仅限授权范围|
 |save_view|/api/v1/findings/save_view|保存私人筛选。filters 使用 search_findings 参数，不含项目和分页。覆盖时同时传视图 ID 和版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |delete_view|/api/v1/findings/delete_view|删除本人保存的筛选，不删除漏洞。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
@@ -80,6 +81,14 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 `find_duplicates` 传入 project_id、finding_id 和可选的 limit，返回源记录 version、总数 total 以及候选 items。每项包含 id、number、title、version、reasons。优先按正文、来源、标题的匹配项数排序，再按共同标签数量和登记时间倒序排列。候选不会自动进入审核队列。
 
 `link_findings` 的 relation 可用 possible、related、recurrence、independent。同一对记录以双方最近一次判断为准。`search_findings` 设置 queue 为 duplicate 返回仍待审核的来源记录，`get_finding` 的 pending_duplicates 列出待核对的目标。current_relations 返回双方当前有效的判断，peer_id 指向另一条记录。原有 relations 字段保留该记录发出的关联。已归档或已合并的记录不能发起或接受新关联。
+
+## 直接从库中领取
+
+`search_findings` 的 available、claimed、stale 队列均按当前常规写作状态计算。待领取包含无人领取的未写计划项。claimed 只列本人未写项。stale 指本次领取或转交后满 7 天仍未写，管理员可见全项目。领取时间为 claimed_at。已写条目保留领取人用于追溯。
+
+`batch_manage_findings` 每次最多 100 项，默认整体提交。claim 后用返回的新版本导出资料。release 归还并移出未写常规计划，回收他人时限管理员且每项须填 reason。assign 由领取人或管理员操作，填写项目成员 assignee 和 reason。归还或转入成品后若计划已空，则自动取消并保留历史。
+
+`record_written_report` 传 name、finding_ids、expected_versions、project_id、idempotency_key。仅本人已领取且未写的有效条目可登记，版本必须与取材时一致。一次创建已写报告并返回 id 和 version，重试沿用同一幂等键。实际交付后调用 update_report_status 或 update_report_items。list_reports 返回 created_at 便于按日期定位。
 
 ## 按批次核对写作状态
 
