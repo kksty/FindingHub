@@ -1,4 +1,4 @@
 interface:
-  display_name: "FindingHub 报告资料"
-  short_description: "在当前报告工作区查询账号可访问的台账、检查证据、取回原件和记录写作进度"
-  default_prompt: "用 $findinghub 核对当前台账和所选报告的证据完整性。"
+  display_name: "FindingHub 团队台账"
+  short_description: "查看团队使用指南，了解如何入库查重、领取漏洞、写报告和登记交付"
+  default_prompt: "用 $findinghub 给我介绍 Hub 能做什么、日常工作流和可以直接照着说的例子。"

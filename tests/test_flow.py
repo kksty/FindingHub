@@ -1269,6 +1269,19 @@ def test_workspace_skill(hub, tmp_path):
     assert json.loads((directory / "config.json").read_text(encoding="utf8")) == dict(
         user=users[1], origin=url
     )
+    # A new colleague can read the guide directly from the unpacked Skill before login.
+    guide = directory / "references/guide.md"
+    assert (
+        guide.read_bytes()
+        == (
+            Path(__file__).resolve().parents[1]
+            / "backend/skill_package/findinghub/references/guide.md"
+        ).read_bytes()
+    )
+    assert "references/guide.md" in (directory / "SKILL.md").read_text(encoding="utf8")
+    assert url not in guide.read_text(encoding="utf8") and users[
+        1
+    ] not in guide.read_text(encoding="utf8")
     script = directory / "scripts/hub.py"
     ast.parse(script.read_text(encoding="utf8"), feature_version=(3, 10))
     env = {

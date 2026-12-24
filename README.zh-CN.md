@@ -13,7 +13,7 @@
 
 ## 首选项目级 Skill
 
-进入「设置 → Agent 接入」，下载项目级 Skill，将压缩包里的 .agents 目录解压到独立的 DSH 报告工作区。在报告目录运行 `python .agents/skills/findinghub/scripts/hub.py login`，在终端输入密码。新建报告会话，询问「列出我能访问的 Hub 项目」。一个工作区可以使用同一账号的所有授权项目。代码工作区无需安装，也无需全局 MCP。参见[安装步骤、项目边界与登录说明](README.md#项目级-skill)。
+进入「设置 → Agent 接入」，下载项目级 Skill，将压缩包里的 .agents 目录解压到独立的 DSH 报告工作区。在报告目录运行 `python .agents/skills/findinghub/scripts/hub.py login`，在终端输入密码。新建报告会话，说「Hub 帮助」即可查看[使用指南与对话示例](backend/skill_package/findinghub/references/guide.md)。也可以直接问「列出我能访问的 Hub 项目」。一个工作区可以使用同一账号的所有授权项目。代码工作区无需安装，也无需全局 MCP。参见[安装步骤、项目边界与登录说明](README.md#项目级-skill)。
 
 ## 漏洞写作流程
 

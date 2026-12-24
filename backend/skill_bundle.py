@@ -20,7 +20,12 @@ def build_bundle(origin, user, group):
         )
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
-        for file in ("SKILL.md", "agents/openai.yaml", "scripts/hub.py"):
+        for file in (
+            "SKILL.md",
+            "agents/openai.yaml",
+            "scripts/hub.py",
+            "references/guide.md",
+        ):
             archive.write(ROOT / file, PREFIX + file)
         for file, data in [
             ("config.json", dict(origin=origin, user=user)),

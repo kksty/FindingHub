@@ -73,12 +73,21 @@ async function download() {
         <pre>python .agents/skills/findinghub/scripts/hub.py login</pre>
       </li>
       <li>
-        在 DSH 中打开报告项目，新建会话，试着说「列出我在 Hub
-        里能访问的所有项目」。之后可直接说「从 Hub 商城领取 5
-        条，用我的模板写报告，写完登记」。无需手动建批次。更新旧版时覆盖
-        .agents/skills/findinghub 并新建会话。
+        在 DSH 打开报告工作区，新建会话。升级旧版时覆盖
+        <code>.agents/skills/findinghub</code> 后新建会话。
       </li>
     </ol>
+    <h3>新会话第一句话</h3>
+    <pre>Hub 帮助</pre>
+    <p>
+      Agent
+      会介绍团队工作流，并给出可以直接照着说的例子。查看帮助无需登录。已经知道要做什么，也可以跳过帮助，直接说任务。
+    </p>
+    <ul>
+      <li>先看看　「列出我能访问的 Hub 项目，先别改动。」</li>
+      <li>开始写　「从 Hub 商城领取 5 条，用我的模板写报告，写完登记。」</li>
+      <li>接着写　「继续写我在 Hub 商城领了还没写的条目，别再领新的。」</li>
+    </ul>
     <p>
       Windows 使用当前用户的系统加密保存登录信息，其他系统使用 12
       小时会话。改密或失效后重新登录，运行同一命令并将 login 换成 logout
@@ -102,6 +111,7 @@ async function download() {
 .skill .bar {
   margin: 0;
 }
+.skill ul,
 .skill ol {
   padding-left: 22px;
 }
