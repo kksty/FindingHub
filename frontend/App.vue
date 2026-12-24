@@ -52,7 +52,7 @@ const purposes: any = {
 const queues = {
   unscheduled: "未安排写作",
   claimed: "我认领的",
-  review: "已写待审",
+  review: "已写待交付",
   duplicate: "疑似重复",
   due: "通报临期",
   retest: "待复测",
@@ -61,7 +61,6 @@ const states: Record<string, string> = {
   unscheduled: "未安排",
   planned: "已安排",
   drafted: "已写",
-  reviewed: "已审核",
   delivered: "已交付",
   cancelled: "已取消",
 };
@@ -232,6 +231,7 @@ async function api(n: string, a: any = {}, write = false) {
           has_merged_sources: "这条记录已是主记录，请先核对合并来源",
           already_merged: "该记录已合并，请刷新",
           password_length: "密码长度应为 8 到 256 位",
+          invalid_transition: "请先登记已写，退回已安排时请填写理由",
           invalid: "请检查输入内容",
         } as any
       )[data.code] || data.code,
@@ -628,13 +628,19 @@ const editableReport = computed(
     (!report.value.items.length ||
       report.value.items.some((i) => i.status !== "delivered")),
 );
+const stages = ["planned", "drafted", "delivered"];
+const batchReady = computed(
+  () =>
+    report.value?.items.some((i) => i.status === "drafted") &&
+    report.value.items.every((i) => i.status !== "planned"),
+);
 function itemStage(i: any, status: string) {
   if (
     status === "delivered" &&
     !confirm("确认此项已在平台外交付？这里只登记状态。")
   )
     return;
-  const stages = ["planned", "drafted", "reviewed", "delivered"];
+
   const reason =
     stages.indexOf(status) < stages.indexOf(i.status)
       ? prompt("退回理由")
@@ -676,12 +682,8 @@ function transition(status: string) {
     status,
     confirm: true,
     reason:
-      status !== "cancelled" &&
-      report.value.items.some(
-        (i) =>
-          ["planned", "drafted", "reviewed"].indexOf(status) <
-          ["planned", "drafted", "reviewed"].indexOf(i.status),
-      )
+      status === "planned" &&
+      report.value.items.some((i) => i.status === "drafted")
         ? prompt("退回理由")
         : undefined,
   });
@@ -1694,7 +1696,7 @@ const confirm = window.confirm.bind(window),
             >复制给 Agent</el-button
           ><small
             >个人 Agent
-            生成报告后可登记已写。实际交给客户后再登记已交付。</small
+            写完后登记已写，交给客户后直接登记已交付。部分交付时单独更新对应条目。</small
           >
         </div>
         <div
@@ -1721,7 +1723,8 @@ const confirm = window.confirm.bind(window),
             :model-value="i.status"
             @change="(st) => itemStage(i, st)"
             ><el-option
-              v-for="st in ['planned', 'drafted', 'reviewed', 'delivered']"
+              v-for="st in stages"
+              :disabled="st === 'delivered' && i.status === 'planned'"
               :label="states[st]"
               :value="st" /></el-select
           ><span v-else>{{ states[i.status] }}</span>
@@ -1737,13 +1740,8 @@ const confirm = window.confirm.bind(window),
         </div>
         <div v-if="editableReport" class="bar">
           <el-button
-            v-for="st in [
-              'planned',
-              'drafted',
-              'reviewed',
-              'delivered',
-              'cancelled',
-            ]"
+            v-for="st in [...stages, 'cancelled']"
+            :disabled="st === 'delivered' && !batchReady"
             @click="transition(st)"
             >{{
               st === "cancelled" ? "取消批次" : "标记为" + states[st]
@@ -1754,7 +1752,12 @@ const confirm = window.confirm.bind(window),
           <summary>批次与交付历史</summary>
           <div v-for="h in report.history" class="person">
             {{ h.time.slice(0, 16).replace("T", " ") }} · {{ h.user }} ·
-            {{ states[h.status] || h.action }} {{ h.reason }}
+            {{
+              h.status === "reviewed"
+                ? "已审核（历史）"
+                : states[h.status] || h.action
+            }}
+            {{ h.reason }}
           </div>
         </details>
       </template></el-dialog

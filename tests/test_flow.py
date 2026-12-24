@@ -196,7 +196,7 @@ def test_story(hub, tmp_path):
         and api("get_report", report_id=rid)["items"][0]["status"] == "planned"
     )
     (tmp_path / "draft.txt").write_bytes(z.read("F-00002/content.md"))
-    for i, st in enumerate(["drafted", "reviewed", "delivered"], 1):
+    for i, st in enumerate(["drafted", "delivered"], 1):
         assert api("get_statistics")["delivered"] == 0
         api(
             "update_report_status",
@@ -213,7 +213,7 @@ def test_story(hub, tmp_path):
         expected_versions={rows[1]: 2},
     )
     api("export_report", code=409, report_id=rid, expected_version=1)
-    assert api("get_report", report_id=rid)["version"] == 4
+    assert api("get_report", report_id=rid)["version"] == 3
     api("get_statistics", other, 404)
     api("get_finding", other, 404, finding_id=rows[1])
     api("list_revisions", other, 404, finding_id=rows[1])
@@ -886,10 +886,10 @@ def test_report_rounds(hub):
         "update_report_items",
         report_id=r,
         expected_version=1,
-        items=[dict(finding_id=f, status=st) for st in ("drafted", "reviewed")],
+        items=[dict(finding_id=f, status=st) for st in ("drafted", "delivered")],
         code=400,
     )
-    for i, st in enumerate(("drafted", "reviewed", "delivered"), 1):
+    for i, st in enumerate(("drafted", "delivered"), 1):
         api(
             "update_report_status",
             report_id=r,
@@ -1101,7 +1101,8 @@ def test_mcp_config_download(hub, tmp_path):
         with page.expect_download() as bundle:
             page.get_by_role("button", name="下载项目级 Skill").click()
         with zipfile.ZipFile(bundle.value.path()) as z:
-            assert ".agents/skills/findinghub/SKILL.md" in z.namelist()
+            skill = z.read(".agents/skills/findinghub/SKILL.md").decode()
+            assert "批次对话与提醒" in skill and "confirm=true" in skill
         page.get_by_role("button", name="MCP 配置", exact=True).click()
         field = page.get_by_placeholder("再次输入平台密码")
         generate = page.get_by_role("button", name="一键生成 MCP 配置")
@@ -1321,3 +1322,54 @@ def test_workspace_skill(hub, tmp_path):
             check=True,
             timeout=20,
         )
+
+
+def test_direct_delivery(hub):
+    _, _, keys, _, pid, api = hub
+    a, b = [
+        api("create_finding", content="direct delivery " + str(i))["id"]
+        for i in range(2)
+    ]
+    r = api("create_report", purpose="regular", name="direct", finding_ids=[a, b])["id"]
+
+    def update(status, version, code=200, **options):
+        return api(
+            "update_report_items",
+            report_id=r,
+            expected_version=version,
+            items=[dict(finding_id=a, status=status)],
+            code=code,
+            **options,
+        )
+
+    update("delivered", 1, 409, confirm=True)
+    update("drafted", 1)
+    update("reviewed", 2, 400)
+    update("delivered", 2, 403)
+    api(
+        "update_report_status",
+        report_id=r,
+        status="delivered",
+        expected_version=2,
+        confirm=True,
+        code=409,
+    )
+    assert api("get_report", report_id=r)["version"] == 2
+    asyncio.run(
+        remote(
+            keys[0],
+            "update_report_items",
+            project_id=pid,
+            report_id=r,
+            expected_version=2,
+            items=[dict(finding_id=a, status="delivered")],
+            confirm=True,
+            idempotency_key=uid(),
+        )
+    )
+    items = api("get_report", report_id=r)["items"]
+    assert items[0]["delivered_at"] and [i["status"] for i in items] == [
+        "delivered",
+        "planned",
+    ]
+    assert api("search_findings", report_id=r, queue="review")["total"] == 0

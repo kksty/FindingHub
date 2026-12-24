@@ -65,7 +65,7 @@ types = {
     "action": Literal["claim", "release", "archive", "restore"],
     "items": list[dict],
     "purpose": Literal["regular", "urgent", "summary", "retest"],
-    "status": Literal["planned", "drafted", "reviewed", "delivered", "cancelled"],
+    "status": Literal["planned", "drafted", "delivered", "cancelled"],
     "relation": Literal["possible", "related", "recurrence", "independent"],
 }
 
@@ -175,12 +175,12 @@ for n, a, d in [
     (
         "update_report_items",
         "items? order? reason? confirm?",
-        '仅标记已写进报告的条目，其余保持原状态。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本',
+        '只更新指定条目。已写 drafted 可直接登记已交付 delivered，需用户明确说明已交付并传 confirm=true。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本',
     ),
     (
         "update_report_status",
         "status reason? confirm?",
-        "仅登记已发生的进度，依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled",
+        "仅登记已发生的进度，依次为已安排 planned、已写 drafted、已交付 delivered。平台不发送报告。用户明确说已交付时可直接从 drafted 更新为 delivered 并传 confirm=true，无需再问一次，退回需理由，可 cancelled",
     ),
 ]:
     write(n, d, "report_id expected_version " + a)

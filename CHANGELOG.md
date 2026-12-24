@@ -1,5 +1,7 @@
 # Unreleased
 
+- Simplified reporting to planned → drafted → delivered. Existing reviewed items remain undelivered and retain their history.
+
 - Added a downloadable workspace Skill for DSH and Codex with multi-project REST access, evidence retrieval and local login. MCP remains optional.
 
 - Added import previews, resumable jobs, targeted retries, evidence checks, indexed substring search, client audit filters and per-account default projects.

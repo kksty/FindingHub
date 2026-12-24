@@ -45,8 +45,8 @@
 |get_report|/api/v1/reports/get_report|查固定版本和条目。只读。仅限授权范围|
 |add_report_items|/api/v1/reports/add_report_items|纳入记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |remove_report_items|/api/v1/reports/remove_report_items|移出未交付记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|update_report_items|/api/v1/reports/update_report_items|仅标记已写进报告的条目，其余保持原状态。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|update_report_status|/api/v1/reports/update_report_status|仅登记已发生的进度，依次为已安排 planned、已写 drafted、已审核 reviewed、已交付 delivered。平台不发送报告。确认实际交付需 confirm，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_items|/api/v1/reports/update_report_items|只更新指定条目。已写 drafted 可直接登记已交付 delivered，需用户明确说明已交付并传 confirm=true。items 例 [{"finding_id":"ID","status":"drafted"}]，refresh=true 刷新版本。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
+|update_report_status|/api/v1/reports/update_report_status|仅登记已发生的进度，依次为已安排 planned、已写 drafted、已交付 delivered。平台不发送报告。用户明确说已交付时可直接从 drafted 更新为 delivered 并传 confirm=true，无需再问一次，退回需理由，可 cancelled。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |export_report|/api/v1/reports/export_report|下载批次中固定版本的原文和附件，不生成报告，不改变交付状态。建议传入批次 expected_version。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |set_default_project|/api/v1/projects/set_default_project|设为本账号的默认项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |preview_import|/api/v1/findings/preview_import|预览最多500条 create_finding 参数，支持 client_ref，检查库内和批内重复与缺件。只读。仅限授权范围|
