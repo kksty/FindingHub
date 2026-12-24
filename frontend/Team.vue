@@ -4,7 +4,7 @@ import SkillSetup from "./SkillSetup.vue";
 import McpSetup from "./McpSetup.vue";
 import BackupSettings from "./BackupSettings.vue";
 import { ElMessage } from "element-plus";
-import { UserPlus, KeyRound, ShieldCheck, UsersRound } from "lucide-vue-next";
+import { UserPlus, KeyRound, ShieldCheck, UsersRound } from "@lucide/vue";
 const prompt = window.prompt.bind(window);
 const props = defineProps<{
   me: any;
@@ -125,7 +125,7 @@ function toggle(u: any) {
             ></template
           >
         </div>
-        <div v-for="(r, user) in project.members" class="person">
+        <div v-for="(_, user) in project.members" class="person">
           <span class="avatar">{{ String(user)[0].toUpperCase() }}</span><b
             >{{ user }} {{ user === me.user ? "（我）" : "" }}</b
           ><template v-if="lead && user !== me.user && user !== 'admin'"

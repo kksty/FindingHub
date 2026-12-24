@@ -11,7 +11,7 @@ from sqlalchemy import (
     Integer,
 )
 from .catalog import catalog
-from .service import check, Error
+from .service import check, check_search_range, Error
 from .db import uid, now
 
 saved = Table(
@@ -55,15 +55,10 @@ def manage(s, op, user, args):
     name = args["name"].strip()
     check(0 < len(name) <= 64 and len(str(args["filters"])) < 8192)
     check(not any(r.name == name and r.id != view_id for r in rows), "view_exists", 409)
-    model = catalog["search_findings"]
     check(not {"project_id", "cursor", "limit"}.intersection(args["filters"]))
-    filters = model(project_id=pid, **args["filters"]).model_dump(
-        mode="json", exclude_none=True, exclude={"project_id"}
-    )
-    check(
-        not (filters.get("period") and {"start", "end"}.intersection(filters)),
-        "conflicting_range",
-    )
+    model = catalog["search_findings"](project_id=pid, **args["filters"])
+    check_search_range(model)
+    filters = model.model_dump(mode="json", exclude_none=True, exclude={"project_id"})
     revision = previous.version + 1 if previous else 1
     values = dict(name=name, filters=filters, version=revision, updated_at=now())
     if previous:

@@ -237,6 +237,13 @@ def find_duplicates(fs, a):
     )
 
 
+def check_search_range(model):
+    if model.start is not None or model.end is not None:
+        check(not model.period, "conflicting_range")
+    if model.start is not None and model.end is not None:
+        check(model.start < model.end, "invalid_range")
+
+
 def search(p, a, user, counts=None, lead=False):
     pending = (
         pending_pairs(p["findings"])
@@ -250,7 +257,6 @@ def search(p, a, user, counts=None, lead=False):
     )
     bounds = {}
     if a.get("period"):
-        check(not ("start" in a or "end" in a), "conflicting_range")
         local = datetime.now(ZoneInfo(p["timezone"])).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
@@ -268,6 +274,7 @@ def search(p, a, user, counts=None, lead=False):
             timezone=p["timezone"],
         )
         a = {**a, **bounds}
+    tags = {tag.strip() for tag in a.get("tags", []) if tag.strip()}
     current, soon, cutoff = now(), now(2), now(-7)
     if counts is not None:
         counts.update(
@@ -315,7 +322,7 @@ def search(p, a, user, counts=None, lead=False):
             for k in ["source_ref", "discovered_by"]
         ):
             continue
-        if not set(a.get("tags", [])) <= set(f["tags"]):
+        if tags and not tags.issubset(tag.strip() for tag in f["tags"]):
             continue
         if (
             a.get("keyword", "").casefold()

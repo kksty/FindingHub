@@ -20,7 +20,7 @@ import {
   PanelLeft,
   SlidersHorizontal,
   LockKeyhole,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import { ref, onMounted, computed } from "vue";
 import { ElMessage } from "element-plus";
 import { Search, Plus } from "@element-plus/icons-vue";
@@ -71,7 +71,7 @@ const username = ref(""),
 const me = ref<any>(),
   projects = ref<any[]>([]),
   pid = ref(val("project")),
-  page = ref(+val("page") || 0),
+  page = ref(pages[+val("page")] ? +val("page") : 0),
   q = ref(val("q")),
   queue = ref(val("queue")),
   arch = ref(val("arch") === "true"),
@@ -91,18 +91,22 @@ const filter = ref<any>({
   unclaimed: val("unclaimed") === "true",
 });
 const activeFilters = computed(() =>
-  Object.fromEntries(Object.entries(filter.value).filter(([k, v]) => v)),
+  Object.fromEntries(Object.entries(filter.value).filter(([, v]) => v)),
 );
 const viewKey = computed(() => "hub-view:" + me.value?.user + ":" + pid.value);
 const viewList = ref<any[]>([]),
   viewDialog = ref(false),
   viewName = ref(""),
   viewId = ref("");
+function parseTags(value: string) {
+  return value
+    .split(/[,，]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
 const searchArgs = computed(() => ({
   ...activeFilters.value,
-  tags: filter.value.tags
-    ? filter.value.tags.split(/[,，]/).filter(Boolean)
-    : undefined,
+  tags: filter.value.tags ? parseTags(filter.value.tags) : undefined,
   keyword: q.value,
   queue: queue.value || undefined,
   sort: sort.value,
@@ -241,6 +245,8 @@ async function api(n: string, a: any = {}, write = false) {
           version_conflict: "版本已变化，请刷新后重试",
           view_exists: "视图名称已存在，可选择覆盖已有视图",
           conflicting_range: "相对时间和具体日期不能同时使用",
+          invalid_range: "结束时间必须晚于开始时间",
+          invalid_cursor: "列表已变化，请重新应用筛选条件返回第一页",
           scheduled: "记录已安排",
           path_collision: "附件路径重复或冲突",
           inactive_finding: "归档或已合并的记录不能参与对比处理",
@@ -313,9 +319,23 @@ async function backupHealth(id: number) {
     if (id === loadId) backupWarning.value = "无法读取备份状态";
   }
 }
-async function load(next = false, searchOnly = false) {
+const searchRequest = computed(() =>
+  JSON.stringify({ project_id: pid.value, ...searchArgs.value }),
+);
+const lastSearch = ref("");
+async function load(
+  direction: false | "prev" | "next" = false,
+  searchOnly = false,
+) {
+  if (direction && busy.value) return;
   const id = ++loadId;
-  if (!next) {
+  const query = searchRequest.value;
+  const paging = direction && query === lastSearch.value;
+  const target = paging ? [...cursor.value] : [];
+  if (paging && direction === "next") target.push(pool.value.next_cursor);
+  if (paging && direction === "prev") target.pop();
+  if (!paging) {
+    lastSearch.value = "";
     cursor.value = [];
     selected.value = [];
   }
@@ -337,9 +357,8 @@ async function load(next = false, searchOnly = false) {
   );
   try {
     const currentPage = page.value;
-    if (currentPage === 0 && me.value.admin && !searchOnly && !next)
-      void backupHealth(id);
-    const full = !searchOnly && !next;
+    const full = !searchOnly && !direction;
+    if (currentPage === 0 && me.value.admin && full) void backupHealth(id);
     const [accounts, info, summary, batches, results] = await Promise.all([
       currentPage === 4 && me.value.admin ? api("control/users") : null,
       pid.value && full ? api("get_project") : null,
@@ -348,7 +367,7 @@ async function load(next = false, searchOnly = false) {
       pid.value && currentPage < 3
         ? api("search_findings", {
             ...searchArgs.value,
-            cursor: cursor.value.at(-1),
+            cursor: target.at(-1),
           })
         : null,
     ]);
@@ -357,9 +376,17 @@ async function load(next = false, searchOnly = false) {
     if (info) project.value = info;
     if (summary) stats.value = summary;
     if (batches) reports.value = batches.items;
-    if (results) pool.value = results;
+    if (results) {
+      lastSearch.value = query;
+      cursor.value = target;
+      pool.value = results;
+    }
   } catch (e: any) {
-    if (id === loadId) error.value = e.message;
+    if (id !== loadId) return;
+    if (searchOnly || direction) {
+      if (!paging) pool.value = { items: [] };
+      ElMessage.error(e.message);
+    } else error.value = e.message;
   } finally {
     if (id === loadId) busy.value = false;
   }
@@ -592,7 +619,7 @@ async function uploadDraft() {
       retest_pending: d.retest_pending,
       title: d.title,
       content: d.content,
-      tags: d.tags.split(/[,，]/).filter(Boolean),
+      tags: parseTags(d.tags),
       attachment_ids,
       deadline: d.deadline ? new Date(d.deadline).toISOString() : undefined,
     },
@@ -1194,7 +1221,8 @@ const confirm = window.confirm.bind(window),
         show-icon
       />
       <el-alert v-if="error" type="error" :title="error"
-        ><el-button @click="load()">重试</el-button></el-alert
+        ><el-button @click="load()">重试</el-button>
+        <el-button v-if="page < 3" @click="go(1)">重置筛选</el-button></el-alert
       >
       <el-empty v-else-if="!pid && page !== 4" description="还没有可用项目"
         ><el-button type="primary" @click="newProject = true"
@@ -1557,19 +1585,11 @@ const confirm = window.confirm.bind(window),
             >
           </el-table>
           <div class="bar">
-            <el-button
-              :disabled="!cursor.length"
-              @click="
-                cursor.pop();
-                load(true);
-              "
+            <el-button :disabled="busy || !cursor.length" @click="load('prev')"
               >上一页</el-button
             >第 {{ cursor.length + 1 }} 页<el-button
-              :disabled="!pool.next_cursor"
-              @click="
-                cursor.push(pool.next_cursor);
-                load(true);
-              "
+              :disabled="busy || !pool.next_cursor"
+              @click="load('next')"
               >下一页</el-button
             >
           </div>
@@ -2133,7 +2153,7 @@ const confirm = window.confirm.bind(window),
           >写作负责人
           <el-select v-model="batchForm.owner"
             ><el-option
-              v-for="(role, id) in project.members"
+              v-for="(_, id) in project.members"
               :value="id"
               :label="String(id)" /></el-select
         ></label>

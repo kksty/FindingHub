@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 pg_isready -h 127.0.0.1 -U postgres >/dev/null
-# Run once per container, after the final server starts. Local socket only.
+# Set the password over the local socket once, then verify TCP on every check.
 if [ ! -f /tmp/findinghub-password-set ]; then
   psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
 \getenv pass POSTGRES_PASSWORD

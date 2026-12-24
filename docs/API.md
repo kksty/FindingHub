@@ -13,7 +13,7 @@
 |update_project|/api/v1/projects/update_project|修改项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |archive_project|/api/v1/projects/archive_project|归档项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |restore_project|/api/v1/projects/restore_project|恢复项目。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|search_findings|/api/v1/findings/search_findings|直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
+|search_findings|/api/v1/findings/search_findings|直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
 |find_duplicates|/api/v1/findings/find_duplicates|查询同项目未关联的候选，按正文、来源、标题和共同标签提供依据，默认20最多100。仅提示，需核对后再关联。只读。仅限授权范围|
 |get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
 |list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
@@ -42,7 +42,7 @@
 |get_export|/api/v1/exports/get_export|轮询状态 queued/running/ready/failed，ready 时返回清单与短期同源下载地址，下载仍需认证。只读。仅限授权范围|
 |record_written_report|/api/v1/reports/record_written_report|本地写完直接登记常规报告，不用预建批次。仅传本人已领取且实际写入的编号 ID 和取材时的版本映射，自动记录已写，移出旧常规计划。不交付。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |create_report|/api/v1/reports/create_report|按当前版本原子组批，regular 为常规。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
-|list_reports|/api/v1/reports/list_reports|列出报告批次、轮次及 counts 中各阶段条数。只读。仅限授权范围|
+|list_reports|/api/v1/reports/list_reports|列出网页和 Agent 创建的报告批次，含名称、负责人、轮次和各阶段数量 counts。按名称定位后用 id 调 get_report，重名先核对。只读。仅限授权范围|
 |get_report|/api/v1/reports/get_report|查批次条目，revision 为固定版本，current_version 为库存当前版本，版本不同时先核对。只读。仅限授权范围|
 |add_report_items|/api/v1/reports/add_report_items|纳入记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|
 |remove_report_items|/api/v1/reports/remove_report_items|移出未交付记录。写入，重试沿用幂等键，冲突后重读。仅限授权范围|

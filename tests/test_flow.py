@@ -304,6 +304,16 @@ def test_browser(hub, tmp_path):
         page.on("pageerror", lambda e: print(e))
         http_url = url.replace("127.0.0.1", "hub.test")
         page.goto(http_url)
+        icon = page.locator('link[rel="icon"]').evaluate("link => link.href")
+        assert page.evaluate(
+            """async url => {
+                const image = new Image();
+                image.src = url;
+                await image.decode();
+                return image.naturalWidth > 0;
+            }""",
+            icon,
+        )
         assert not page.evaluate("window.isSecureContext")
         page.get_by_placeholder("账号", exact=True).fill("admin")
         page.get_by_placeholder("平台密码").fill(test_password)
@@ -390,7 +400,47 @@ def test_browser(hub, tmp_path):
         page.get_by_placeholder("报告成品名称").fill("本地成品")
         page.get_by_role("button", name="确认登记已写报告").click()
         current.get_by_text("已写", exact=True).wait_for()
+        records = [api("create_finding", title=f"分页示例{i:02}") for i in range(21)]
+        query = page.get_by_placeholder("按编号、标题、正文搜索")
+        query.fill("分页示例")
+        query.press("Enter")
+        page.get_by_text("分页示例20", exact=True).wait_for()
+        page.get_by_role("button", name="下一页").click()
+        page.get_by_text("分页示例00", exact=True).wait_for()
+        query.fill("分页示例20")
+        page.get_by_role("button", name="上一页").click()
+        page.get_by_text("分页示例20", exact=True).wait_for()
+        assert page.get_by_role("button", name="下一页").is_disabled()
+        query.fill("分页示例")
+        query.press("Enter")
+        page.get_by_text("分页示例19", exact=True).wait_for()
+        query.fill("分页示例00")
+        page.get_by_role("button", name="下一页").click()
+        page.get_by_text("分页示例00", exact=True).wait_for()
+        assert page.get_by_role("button", name="上一页").is_disabled()
+        query.fill("分页示例")
+        query.press("Enter")
+        page.get_by_label(records[20]["number"], exact=True).check()
+        page.get_by_role("button", name="下一页").click()
+        page.get_by_label(records[0]["number"], exact=True).check()
+        page.locator("summary").filter(has_text="手动安排报告").click()
+        page.get_by_role("button", name="新建批次").click()
+        page.get_by_placeholder("批次名称", exact=True).fill("跨页组批")
+        page.get_by_role("button", name="确认组批").click()
+        page.locator(".batch-row").filter(has_text="跨页组批").wait_for()
         browser.close()
+    api("update_finding", finding_id=records[0]["id"], expected_version=1, title="新版")
+    batches = asyncio.run(remote(keys[1], "list_reports", project_id=pid))["items"]
+    batch = next(r for r in batches if r["name"] == "跨页组批")
+    assert batch["counts"]["planned"] == 2
+    report = asyncio.run(
+        remote(keys[1], "get_report", project_id=pid, report_id=batch["id"])
+    )
+    items = {i["finding_id"]: i for i in report["items"]}
+    assert set(items) == {records[0]["id"], records[20]["id"]}
+    pinned = items[records[0]["id"]]
+    assert pinned["revision"] == 1 and pinned["current_version"] == 2
+    assert pinned["data"]["title"] == "分页示例00"
     result = asyncio.run(
         remote(keys[0], handoff["tool"], **handoff["arguments"], idempotency_key=uid())
     )
@@ -849,6 +899,24 @@ def test_merge_preview_conflict(hub):
     api("update_finding", finding_id=y, expected_version=1, content="new material")
     api("merge_findings", confirm=True, code=409, **args)
     assert not api("get_finding", finding_id=x)["merged_into"]
+
+
+def test_search_range(hub):
+    *_, api = hub
+    for end in ("2025-01-01T00:00:00Z", "2024-12-31T23:59:59Z"):
+        filters = dict(start="2025-01-01T08:00:00+08:00", end=end)
+        assert api("search_findings", code=400, **filters)["code"] == "invalid_range"
+        result = api("save_view", code=400, name="时间筛选", filters=filters)
+        assert result["code"] == "invalid_range"
+    assert not api("list_views")["items"]
+    api("search_findings", start=filters["start"], end="2025-01-01T00:00:01Z")
+
+
+def test_tag_search(hub):
+    *_, api = hub
+    api("create_finding", title="示例", tags=["甲", " 乙 "])
+    assert api("search_findings", tags=[" 甲", "乙", " "])["total"] == 1
+    assert api("search_findings", tags=["甲", "丙"])["total"] == 0
 
 
 def test_private_views(hub):

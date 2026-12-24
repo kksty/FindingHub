@@ -16,6 +16,7 @@ from .service import (
     Project,
     auth,
     check,
+    check_search_range,
     finding,
     find_duplicates,
     maximum,
@@ -67,6 +68,8 @@ def _execute(n, args, key, client):
     rid = uid()
     try:
         model = catalog[n](**args)
+        if n == "search_findings":
+            check_search_range(model)
         a = model.model_dump(mode="json", exclude_none=True)
         for k, v in model:
             if k in ("start", "end", "notified_at", "deadline") and v:

@@ -88,7 +88,7 @@ for op, label in zip(["update", "archive", "restore"], ["修改", "归档", "恢
     )
 register(
     "search_findings",
-    "直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。时间左闭右开。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
+    "直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
     "keyword? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? report_id? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?",
 )
 register(
@@ -180,7 +180,10 @@ write(
     "按当前版本原子组批，regular 为常规",
     "name purpose finding_ids owner? round? expected_versions?",
 )
-register("list_reports", "列出报告批次、轮次及 counts 中各阶段条数")
+register(
+    "list_reports",
+    "列出网页和 Agent 创建的报告批次，含名称、负责人、轮次和各阶段数量 counts。按名称定位后用 id 调 get_report，重名先核对",
+)
 register(
     "get_report",
     "查批次条目，revision 为固定版本，current_version 为库存当前版本，版本不同时先核对",
