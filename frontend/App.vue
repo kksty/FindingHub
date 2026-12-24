@@ -41,10 +41,27 @@ import {
   ArrowUpRight,
   PanelLeft,
   SlidersHorizontal,
+  ArrowLeft,
+  ChevronRight,
+  Bot,
+  UsersRound,
+  DatabaseBackup,
+  CircleUserRound,
+  Settings,
+  Search,
+  Plus,
+  Star,
+  ArrowUpNarrowWide,
+  ArrowDownWideNarrow,
+  Bookmark,
+  Files,
+  PencilLine,
+  UserPlus,
+  ChartColumn,
+  ListTodo,
 } from "@lucide/vue";
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { Search, Plus } from "@element-plus/icons-vue";
 const pages = [
     "我的工作",
     "漏洞池",
@@ -65,9 +82,65 @@ const badges: any = {
 const ImportPanel = defineAsyncComponent(() => import("./ImportPanel.vue"));
 const panel = ref("");
 const platformTab = ref("agent");
+const settingsTabs = computed(() => [
+  {
+    id: "agent",
+    title: "Agent 接入",
+    icon: Bot,
+    hint: "选择适合工作区的接入方式，配置个人助手。",
+  },
+  ...(me.value?.admin
+    ? [
+        {
+          id: "accounts",
+          title: "用户管理",
+          icon: UsersRound,
+          hint: "管理平台账号和管理员权限。在项目设置中分配项目访问权限。",
+        },
+        {
+          id: "backup",
+          title: "自动备份",
+          icon: DatabaseBackup,
+          hint: "设置全平台的备份计划，查看最近一次运行结果。",
+        },
+      ]
+    : []),
+  {
+    id: "access",
+    title: "我的账号",
+    icon: CircleUserRound,
+    hint: "查看当前身份、登录方式和文件上传限制。",
+  },
+]);
+const activeSetting = computed(
+  () =>
+    settingsTabs.value.find((x) => x.id === platformTab.value) ??
+    settingsTabs.value[0],
+);
+function switchSetting(id: string) {
+  platformTab.value = id;
+  window.scrollTo(0, 0);
+}
+function navigateSettings(e: KeyboardEvent) {
+  const tabs = settingsTabs.value,
+    i = tabs.indexOf(activeSetting.value);
+  const index = {
+    ArrowRight: i + 1,
+    ArrowDown: i + 1,
+    ArrowLeft: i - 1,
+    ArrowUp: i - 1,
+    Home: 0,
+    End: tabs.length - 1,
+  }[e.key];
+  if (index === undefined) return;
+  e.preventDefault();
+  const id = tabs[(index + tabs.length) % tabs.length].id;
+  switchSetting(id);
+  document.getElementById("setting-" + id)?.focus();
+}
 function openPlatform(tab: string) {
-  platformTab.value = tab;
-  go(4);
+  switchSetting(tab);
+  if (page.value !== 4) go(4);
 }
 const users = ref<any[]>([]),
   compact = ref(false),
@@ -231,13 +304,12 @@ const stats = ref<any>({}),
   pool = shallowRef<any>({ items: [] }),
   selected = shallowRef<any[]>([]),
   project = ref<any>({}),
-  reports = ref<any[]>([]),
+  reports = shallowRef<any[]>([]),
   busy = ref(false),
   listBusy = ref(false),
   error = ref(""),
-  detail = ref<any>(),
+  detail = shallowRef<any>(),
   compare = ref<any>(),
-  activity = ref<any[]>([]),
   report = ref<any>(),
   draft = ref<any>(),
   files = ref<{ file: File; path: string; uploaded?: string }[]>([]),
@@ -274,7 +346,12 @@ async function fileDigest(file: File) {
     : (await import("@noble/hashes/sha2.js")).sha256(bytes);
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
-async function api(n: string, a: any = {}, write = false) {
+async function api(
+  n: string,
+  a: any = {},
+  write = false,
+  signal?: AbortSignal,
+) {
   const control = n.startsWith("control/");
   const body = {
     ...(!control &&
@@ -287,9 +364,10 @@ async function api(n: string, a: any = {}, write = false) {
       ? { project_id: pid.value }
       : {}),
     ...a,
-    ...(write ? { idempotency_key: requestKey() } : {}),
+    ...(write ? { idempotency_key: a.idempotency_key ?? requestKey() } : {}),
   };
   const res = await fetch("/api/v1/" + (control ? n : group(n) + "/" + n), {
+    signal,
     method: "POST",
     headers: { ...auth(), "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -374,6 +452,7 @@ async function login() {
   await load();
 }
 let loadId = 0;
+let listRequest: AbortController | undefined;
 const listTop = ref<HTMLElement>();
 const guideOpen = ref(false);
 const selectionTop = ref<HTMLElement>();
@@ -422,6 +501,7 @@ async function refreshPoolStats() {
   }
 }
 const folders = shallowRef<{ folder: string; count: number }[]>([]);
+let folderArchiveMode: boolean | undefined;
 const folderError = ref(false);
 const namedFolders = computed(() =>
   folders.value.filter((item) => item.folder),
@@ -434,6 +514,7 @@ const destination = ref("");
 const moving = ref(false);
 let folderRequest = 0;
 async function loadFolders() {
+  folderArchiveMode = arch.value;
   const request = ++folderRequest,
     projectId = pid.value;
   folderError.value = false;
@@ -536,6 +617,9 @@ async function load(
   searchOnly = false,
 ) {
   if (direction && busy.value) return;
+  listRequest?.abort();
+  const controller = new AbortController();
+  listRequest = controller;
   const id = ++loadId;
   const query = searchRequest.value;
   const paging = direction && query === lastSearch.value;
@@ -567,7 +651,12 @@ async function load(
   try {
     const currentPage = page.value;
     const full = !searchOnly && !direction;
-    if (currentPage < 3 && pid.value && full) void loadFolders();
+    if (
+      currentPage < 3 &&
+      pid.value &&
+      (full || folderArchiveMode !== arch.value)
+    )
+      void loadFolders();
     if (currentPage === 1 && pid.value && full) void refreshPoolStats();
     if (currentPage === 0 && me.value.admin && full) void backupHealth(id);
     const [accounts, info, summary, batches, results] = await Promise.all([
@@ -576,10 +665,15 @@ async function load(
       pid.value && full && currentPage === 0 ? api("get_statistics") : null,
       pid.value && full && currentPage < 4 ? api("list_reports") : null,
       pid.value && currentPage < 3
-        ? api("search_findings", {
-            ...searchArgs.value,
-            cursor: target.at(-1),
-          })
+        ? api(
+            "search_findings",
+            {
+              ...searchArgs.value,
+              cursor: target.at(-1),
+            },
+            false,
+            controller.signal,
+          )
         : null,
     ]);
     if (id !== loadId) return;
@@ -692,6 +786,8 @@ function progressText(r: any) {
   );
 }
 function resetProject() {
+  ++detailRequest;
+  folderArchiveMode = undefined;
   ++folderRequest;
   folders.value = [];
   folderError.value = false;
@@ -760,14 +856,14 @@ async function checkEvidence(batch?: any) {
     batch ? { report_id: batch.id } : { finding_ids: ids.value },
   );
 }
-function shareSelection(batch?: any) {
+function shareSelection(batch?: any, rows = selected.value) {
   const items = batch
     ? batch.items.map((i) => ({
         number: i.number,
         finding_id: i.finding_id,
         revision: i.revision,
       }))
-    : selected.value.map((i) => ({
+    : rows.map((i) => ({
         number: i.number,
         finding_id: i.id,
         revision: i.version,
@@ -778,7 +874,13 @@ function shareSelection(batch?: any) {
         report_id: batch.id,
         expected_version: batch.version,
       }
-    : { project_id: pid.value, ...selection.value };
+    : {
+        project_id: pid.value,
+        finding_ids: rows.map((i) => i.id),
+        expected_versions: Object.fromEntries(
+          rows.map((i) => [i.id, i.version]),
+        ),
+      };
   handoff.value = JSON.stringify(
     {
       source: "FindingHub",
@@ -786,7 +888,9 @@ function shareSelection(batch?: any) {
         tool: "check_evidence",
         arguments: {
           project_id: pid.value,
-          ...(batch ? { report_id: batch.id } : { finding_ids: ids.value }),
+          ...(batch
+            ? { report_id: batch.id }
+            : { finding_ids: rows.map((i) => i.id) }),
         },
       },
       tool: batch ? "export_report" : "export_findings",
@@ -811,8 +915,9 @@ function edit(f?: any) {
     notified_at: f?.notified_at,
     source_ref: "",
     discovered_by: "",
-    retest_pending: f?.retest_pending ?? f?.tags.includes("待复测"),
-    folder: f?.folder || "",
+    retest_pending:
+      f?.retest_pending ?? (f?.tags.includes("待复测") && !f.retests?.length),
+    folder: f ? f.folder || "" : filter.value.folder || "",
     title: f?.title || "",
     content: f?.content || "",
     tags: f?.tags.join(",") || "",
@@ -822,8 +927,21 @@ function edit(f?: any) {
     deadline: f?.deadline,
     id: f?.id,
     version: f?.version,
-    attachment_ids: f?.attachment_ids || [],
+    attachments: f?.attachments || [],
+    removed: new Set<string>(),
   };
+}
+const retained = computed(() =>
+  (draft.value?.attachments || []).filter(
+    (b: { id: string }) => !draft.value.removed.has(b.id),
+  ),
+);
+function toggleAttachment(id: string) {
+  const removed = draft.value.removed;
+  if (!removed.has(id)) removed.add(id);
+  else if (retained.value.length + files.value.length >= 500)
+    ElMessage.warning("每条漏洞最多 500 个文件，请先移除其他文件");
+  else removed.delete(id);
 }
 function pickFiles(e: Event) {
   const input = e.target as HTMLInputElement;
@@ -833,10 +951,7 @@ function pickFiles(e: Event) {
   }));
   if (additions.some((x) => x.file.size > me.value.max_bytes))
     ElMessage.error("文件超过单文件限制");
-  else if (
-    files.value.length + additions.length + draft.value.attachment_ids.length >
-    500
-  )
+  else if (files.value.length + additions.length + retained.value.length > 500)
     ElMessage.error("每条漏洞最多 500 个文件");
   else files.value.push(...additions);
   input.value = "";
@@ -852,13 +967,19 @@ async function save() {
 }
 async function uploadDraft() {
   const d = draft.value,
-    attachment_ids = [...d.attachment_ids];
+    attachment_ids = retained.value.map((b: { id: string }) => b.id);
   const paths = [
-    ...(detail.value?.attachments || []).map((b) => b.path),
+    ...retained.value.map((b: { path: string }) => b.path),
     ...files.value.map((f) => f.path),
   ].map((path) => path.normalize().toLowerCase());
-  if (new Set(paths).size !== paths.length)
-    throw Error("存在同名附件，请先调整相对路径");
+  const names = new Set(paths);
+  if (names.size !== paths.length)
+    throw Error("存在同名附件，请移除旧附件或调整相对路径");
+  for (const path of paths) {
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1))
+      if (names.has(path.slice(0, i)))
+        throw Error("文件名与目录名冲突，请调整附件相对路径");
+  }
   for (const item of files.value) {
     if (item.uploaded) {
       attachment_ids.push(item.uploaded);
@@ -877,27 +998,34 @@ async function uploadDraft() {
     item.uploaded = up.attachment_id;
     attachment_ids.push(up.attachment_id);
   }
+  const payload = {
+    finding_id: d.id,
+    expected_version: d.version,
+    notified_at: d.notified_at
+      ? new Date(d.notified_at).toISOString()
+      : undefined,
+    clear_deadline: d.id && !d.deadline ? true : undefined,
+    clear_notified_at: d.id && !d.notified_at ? true : undefined,
+    source_ref: d.source_ref || undefined,
+    discovered_by: d.discovered_by || undefined,
+    retest_pending: d.retest_pending,
+    folder: d.folder || (d.id && detail.value?.folder ? "" : undefined),
+    title: d.title,
+    content: d.content,
+    tags: parseTags(d.tags),
+    ...Object.fromEntries(assetFields.map(({ field }) => [field, d[field]])),
+    attachment_ids,
+    deadline: d.deadline ? new Date(d.deadline).toISOString() : undefined,
+  };
+  // A response can be lost after commit. Only reuse the key for an identical draft.
+  const signature = JSON.stringify(payload);
+  if (d.lastPayload !== signature) {
+    d.lastPayload = signature;
+    d.saveKey = requestKey();
+  }
   const saved = await api(
     d.id ? "update_finding" : "create_finding",
-    {
-      finding_id: d.id,
-      expected_version: d.version,
-      notified_at: d.notified_at
-        ? new Date(d.notified_at).toISOString()
-        : undefined,
-      clear_deadline: d.id && !d.deadline ? true : undefined,
-      clear_notified_at: d.id && !d.notified_at ? true : undefined,
-      source_ref: d.source_ref || undefined,
-      discovered_by: d.discovered_by || undefined,
-      retest_pending: d.retest_pending,
-      folder: d.folder || (d.id && detail.value?.folder ? "" : undefined),
-      title: d.title,
-      content: d.content,
-      tags: parseTags(d.tags),
-      ...Object.fromEntries(assetFields.map(({ field }) => [field, d[field]])),
-      attachment_ids,
-      deadline: d.deadline ? new Date(d.deadline).toISOString() : undefined,
-    },
+    { ...payload, idempotency_key: d.saveKey },
     true,
   );
   if (saved.missing?.length)
@@ -916,10 +1044,9 @@ async function open(id: string) {
   compare.value = null;
   comparing.value = false;
   candidates.value = [];
-  activity.value = [];
-  const result = await api("get_activity", { finding_id: id });
-  if (token === detailRequest && detail.value?.id === id)
-    activity.value = result.items;
+}
+async function loadActivity(id: string) {
+  return (await api("get_activity", { finding_id: id })).items;
 }
 async function act(n: string, f: any, extra: any = {}) {
   await api(
@@ -929,6 +1056,17 @@ async function act(n: string, f: any, extra: any = {}) {
   );
   detail.value = null;
   await load();
+}
+const savingRetest = ref(false);
+async function submitRetest() {
+  if (savingRetest.value || !retest.value?.conclusion.trim()) return;
+  savingRetest.value = true;
+  try {
+    await act("add_retest", detail.value, retest.value);
+    retest.value = null;
+  } finally {
+    savingRetest.value = false;
+  }
 }
 function unfinished(f: any) {
   return (
@@ -963,6 +1101,24 @@ const taskTitles: Record<string, string> = {
   written: "登记已写报告",
 };
 const taskRows = ref<any[]>([]);
+const taskTitle = computed(() =>
+  taskDialog.value === "assign" && taskRows.value.every((row) => !row.assignee)
+    ? "分配给成员"
+    : taskTitles[taskDialog.value],
+);
+const recipients = computed(() => {
+  const excluded = new Set(taskRows.value.map((row) => row.assignee));
+  const workload = statsError.value ? null : stats.value.workload;
+  const members: string[] =
+    project.value.active_members ?? Object.keys(project.value.members || {});
+  return members
+    .filter((id) => !excluded.has(id))
+    .map((id) => ({
+      id,
+      count: workload ? (Object.hasOwn(workload, id) ? workload[id] : 0) : null,
+    }))
+    .sort((a, b) => a.count - b.count || a.id.localeCompare(b.id));
+});
 function startTask(kind: string, f?: any) {
   taskRows.value = f ? [f] : [...selected.value];
   taskName.value = "";
@@ -1018,48 +1174,61 @@ async function submitTask() {
         ? "已登记报告，尚未交付"
         : action === "release"
           ? "已归还到漏洞池"
-          : "已转交",
+          : "已安排 " + name + " 负责 " + rows.length + " 条记录",
     );
     await load();
   } finally {
     submitting.value = false;
   }
 }
-async function bulk(n: string) {
-  const data = {
-    action: n.split("_")[0],
-    items: selected.value.map((f) => ({
-      finding_id: f.id,
-      expected_version: f.version,
-    })),
-  };
-  await api("batch_manage_findings", { ...data, dry_run: true }, true);
-  if (
-    confirm(
-      "确认批量" +
+const bulkBusy = ref(false);
+async function bulk(n: string, prepareAgent = false) {
+  if (bulkBusy.value) return;
+  const rows = selected.value,
+    projectId = pid.value;
+  bulkBusy.value = true;
+  try {
+    const data = {
+      action: n.split("_")[0],
+      items: rows.map((f) => ({
+        finding_id: f.id,
+        expected_version: f.version,
+      })),
+    };
+    await api("batch_manage_findings", { ...data, dry_run: true }, true);
+    if (pid.value !== projectId || rows !== selected.value) return;
+    if (
+      confirm(
+        "确认批量" +
+          (n === "claim_finding"
+            ? "领取"
+            : n === "archive_finding"
+              ? "归档"
+              : "恢复") +
+          "这 " +
+          data.items.length +
+          " 条记录？" +
+          rows.map((f) => f.number).join("、") +
+          (prepareAgent ? "。领取后生成资料清单，不会自动发送。" : ""),
+      )
+    ) {
+      const result = await api("batch_manage_findings", data, true);
+      if (pid.value !== projectId) return;
+      if (prepareAgent) shareSelection(undefined, result.items);
+      ElMessage.success(
         (n === "claim_finding"
-          ? "领取"
+          ? "已领取"
           : n === "archive_finding"
-            ? "归档"
-            : "恢复") +
-        "这 " +
-        data.items.length +
-        " 条记录？" +
-        selected.value.map((f) => f.number).join("、"),
-    )
-  ) {
-    await api("batch_manage_findings", data, true);
-    ElMessage.success(
-      (n === "claim_finding"
-        ? "已领取"
-        : n === "archive_finding"
-          ? "已归档"
-          : "已恢复") +
-        " " +
-        data.items.length +
-        " 条记录",
-    );
-    await load();
+            ? "已归档"
+            : "已恢复") +
+          " " +
+          data.items.length +
+          " 条记录",
+      );
+      await load();
+    }
+  } finally {
+    bulkBusy.value = false;
   }
 }
 async function link(n: string) {
@@ -1266,17 +1435,27 @@ async function showReport(id: string) {
 }
 const preview = ref(""),
   previewText = ref("");
+let previewRequest = 0;
+watch(detail, closePreview);
 async function viewFile(b: any) {
+  closePreview();
+  const request = previewRequest;
   const r = await api("prepare_download", { attachment_id: b.id }, true);
+  if (request !== previewRequest) return;
   const res = await fetch(r.url, { headers: auth() });
   if (!res.ok) throw Error("下载失败");
   const blob = await res.blob();
+  if (request !== previewRequest) return;
   if (/\.(png|jpe?g|webp|gif)$/i.test(b.path))
     preview.value = URL.createObjectURL(blob);
-  else previewText.value = (await blob.slice(0, 65536).text()) || "空文件";
+  else {
+    const text = await blob.slice(0, 65536).text();
+    if (request === previewRequest) previewText.value = text || "空文件";
+  }
 }
 function closePreview() {
-  URL.revokeObjectURL(preview.value);
+  ++previewRequest;
+  if (preview.value) URL.revokeObjectURL(preview.value);
   preview.value = previewText.value = "";
 }
 async function appendToReport(id: string) {
@@ -1360,7 +1539,11 @@ async function undoMerge() {
   if (reason) await act("undo_merge", detail.value, { reason });
 }
 async function restoreRevision(revision: number) {
-  if (confirm("将以所选版本的正文和附件创建新修订，确认恢复？"))
+  if (
+    confirm(
+      "将恢复所选版本的标题、正文、附件、文件夹、关联资产、标签、通报与复测标记等资料，并创建新修订。确认恢复？",
+    )
+  )
     await act("restore_revision", detail.value, { revision });
 }
 const confirm = window.confirm.bind(window),
@@ -1400,13 +1583,17 @@ const confirm = window.confirm.bind(window),
       </form>
     </div>
   </div>
-  <div v-else class="layout" :class="{ compact }">
+  <div
+    v-else
+    class="layout"
+    :class="{ compact: compact && page !== 4, 'platform-layout': page === 4 }"
+  >
     <aside>
       <b class="brand"
         ><i><Layers /></i> FindingHub</b
       >
       <button v-if="page === 4" class="return-project" @click="go(0)">
-        ← 返回工作空间
+        <ArrowLeft :size="16" />返回工作空间
       </button>
       <template v-else>
         <el-select v-model="pid" @change="changeProject" placeholder="选择项目"
@@ -1418,7 +1605,7 @@ const confirm = window.confirm.bind(window),
         /></el-select>
         <div class="project-actions">
           <button class="addProject" @click="newProject = true">
-            ＋ 新建项目
+            <Plus :size="15" />新建项目
           </button>
           <button v-if="pid" :class="{ active: page === 5 }" @click="go(5)">
             <Settings2 :size="14" />项目设置
@@ -1436,11 +1623,34 @@ const confirm = window.confirm.bind(window),
           <el-icon><component :is="icons[i]" /></el-icon>{{ p }}
         </button>
       </nav>
-      <nav class="platform-nav" aria-label="平台">
-        <button :class="{ active: page === 4 }" @click="openPlatform('agent')">
-          <el-icon><Settings2 /></el-icon>平台设置
+      <nav v-if="page !== 4" class="platform-nav" aria-label="平台">
+        <button @click="openPlatform('agent')">
+          <el-icon><Settings /></el-icon>平台设置
         </button>
       </nav>
+      <template v-else>
+        <small>平台设置</small>
+        <nav
+          class="settings-nav"
+          role="tablist"
+          aria-label="平台设置"
+          @keydown="navigateSettings"
+        >
+          <button
+            v-for="item in settingsTabs"
+            :key="item.id"
+            :id="'setting-' + item.id"
+            role="tab"
+            :aria-selected="item.id === activeSetting.id"
+            aria-controls="settings-panel"
+            :tabindex="item.id === activeSetting.id ? 0 : -1"
+            :class="{ active: item.id === activeSetting.id }"
+            @click="switchSetting(item.id)"
+          >
+            <component :is="item.icon" :size="19" />{{ item.title }}
+          </button>
+        </nav>
+      </template>
       <footer>
         <span class="avatar">{{ me.name[0].toUpperCase() }}</span><button
           @click="openPlatform('access')"
@@ -1456,15 +1666,18 @@ const confirm = window.confirm.bind(window),
     <main v-loading="busy && !listBusy">
       <div class="top">
         <button
+          v-if="page !== 4"
           :aria-label="compact ? '展开侧栏' : '收起侧栏'"
           @click="compact = !compact"
         >
           <PanelLeft :size="18" /></button
-        ><span>/</span>
-        <b class="truncate" :title="page === 4 ? 'FindingHub' : project.name">{{
-          page === 4 ? "FindingHub" : project.name || "工作空间"
+        ><Settings v-else :size="18" />
+        <b class="truncate" :title="page === 4 ? '平台设置' : project.name">{{
+          page === 4 ? "平台设置" : project.name || "工作空间"
         }}</b>
-        <span>/</span>{{ pages[page] }}
+        <ChevronRight :size="15" />{{
+          page === 4 ? activeSetting.title : pages[page]
+        }}
         <div class="spacer" />
         <button class="mobile-exit" aria-label="退出登录" @click="logout">
           <LogOut :size="17" />退出
@@ -1479,12 +1692,8 @@ const confirm = window.confirm.bind(window),
       </div>
       <header>
         <div>
-          <h1>{{ pages[page] }}</h1>
-          <small v-if="page === 4">{{
-            me.admin
-              ? "管理平台用户与全站备份，配置个人账号和 Agent 接入。"
-              : "管理个人账号和 Agent 接入，适用于你有权访问的所有项目。"
-          }}</small>
+          <h1>{{ page === 4 ? activeSetting.title : pages[page] }}</h1>
+          <small v-if="page === 4">{{ activeSetting.hint }}</small>
           <small v-else-if="pid"
             >{{ me.admin ? "管理员" : "项目成员" }}　·　{{
               Object.keys(project.members || {}).length
@@ -1495,6 +1704,7 @@ const confirm = window.confirm.bind(window),
         <div class="bar" v-if="pid && page !== 4">
           <el-button
             v-if="page === 5 && !project.archived"
+            :icon="Star"
             :disabled="me.default_project_id === pid"
             @click="settingsDefault"
             >{{
@@ -1572,7 +1782,7 @@ const confirm = window.confirm.bind(window),
           <div class="overview">
             <article>
               <div class="line">
-                <h3>工作队列</h3>
+                <h3><ListTodo :size="19" />工作队列</h3>
                 <button @click="inventory">我提交或发现的待领取项</button
                 ><button v-if="stats.overdue" @click="go(1, 'overdue')">
                   通报逾期 {{ stats.overdue }}
@@ -1582,7 +1792,12 @@ const confirm = window.confirm.bind(window),
                 </button>
               </div>
               <section>
-                <button v-for="(label, k) in queues" :key="k" @click="go(1, k)">
+                <button
+                  v-for="(label, k) in queues"
+                  :key="k"
+                  :data-queue="k"
+                  @click="go(1, k)"
+                >
                   <i><component :is="badges[k]" :size="19" /></i>
                   <div>
                     {{ label }}<strong>{{ stats[k] || 0 }}</strong>
@@ -1592,7 +1807,7 @@ const confirm = window.confirm.bind(window),
             </article>
             <article>
               <div class="line">
-                <h3>漏洞登记趋势</h3>
+                <h3><ChartColumn :size="19" />漏洞登记趋势</h3>
                 <small>近 7 天</small>
               </div>
               <div class="chart">
@@ -1757,6 +1972,8 @@ const confirm = window.confirm.bind(window),
                 :key="k"
                 :label="label"
                 :value="k" /><el-option
+                label="转交给我的未写项"
+                value="incoming" /><el-option
                 label="已领取 · 全部成员"
                 value="writing" /><el-option
                 label="已交付"
@@ -1774,24 +1991,20 @@ const confirm = window.confirm.bind(window),
               ><SlidersHorizontal :size="15" />筛选
               {{ Object.keys(activeFilters).length || "" }}</el-button
             >
-            <el-checkbox
-              v-model="arch"
-              @change="
-                loadFolders();
-                load(false, true);
-              "
+            <el-checkbox v-model="arch" @change="load(false, true)"
               >含归档与合并</el-checkbox
             ><el-button
+              :icon="sort === 'asc' ? ArrowUpNarrowWide : ArrowDownWideNarrow"
               @click="
                 sort = sort === 'asc' ? 'desc' : 'asc';
                 load(false, true);
               "
               >{{ sort === "asc" ? "最早" : "最新" }}</el-button
             >
-            <el-button :loading="crossBusy" @click="across()"
+            <el-button :icon="Files" :loading="crossBusy" @click="across()"
               >跨项目搜索</el-button
             >
-            <el-button @click="showViews">我的视图</el-button>
+            <el-button :icon="Bookmark" @click="showViews">我的视图</el-button>
           </div>
           <section v-if="advanced" class="extended-search">
             <div class="bar">
@@ -1922,7 +2135,7 @@ const confirm = window.confirm.bind(window),
           <div
             v-loading="busy && listBusy"
             :aria-busy="busy"
-            :inert="busy"
+            :inert="busy || bulkBusy"
             class="result-area"
           >
             <div class="selection-panel" ref="selectionTop" v-if="ids.length">
@@ -1965,6 +2178,21 @@ const confirm = window.confirm.bind(window),
                   ><CheckCheck />领取并负责撰写</el-button
                 >
                 <el-button
+                  v-if="canWrite && canClaim"
+                  :disabled="ids.length > 100"
+                  :loading="bulkBusy"
+                  @click="bulk('claim_finding', true)"
+                >
+                  <ClipboardList />领取并生成 Agent 清单
+                </el-button>
+                <el-button
+                  v-if="mineSelected"
+                  :disabled="ids.length > 100"
+                  @click="shareSelection()"
+                >
+                  <ClipboardList />预览资料清单
+                </el-button>
+                <el-button
                   v-if="canWrite && mineSelected"
                   type="primary"
                   :disabled="ids.length > 100"
@@ -1972,10 +2200,10 @@ const confirm = window.confirm.bind(window),
                   ><CheckCheck />登记报告已写完</el-button
                 >
                 <el-button
-                  v-if="canWrite && manageable"
+                  v-if="canWrite && (manageable || (me.admin && canClaim))"
                   :disabled="ids.length > 100"
                   @click="startTask('assign')"
-                  >转交给成员</el-button
+                  >{{ canClaim ? "分配给成员" : "转交给成员" }}</el-button
                 >
                 <el-button
                   v-if="canWrite && manageable"
@@ -1996,6 +2224,7 @@ const confirm = window.confirm.bind(window),
                 >
                 <el-button
                   :loading="exportProgress !== undefined"
+                  :disabled="ids.length > 100"
                   @click="download('export_findings', selection)"
                   ><Download />下载资料包</el-button
                 >
@@ -2009,8 +2238,8 @@ const confirm = window.confirm.bind(window),
                 </button>
               </div>
               <p v-if="ids.length > 100">
-                批量变更和安排报告每次最多 100 条，附件检查最多 500
-                条。可在「查看已选」中移除记录。
+                批量变更、安排报告、生成清单和下载每次最多 100 条，附件检查最多
+                500 条。可在「查看已选」中移除记录。
               </p>
               <p v-else-if="!canWrite">当前项目已归档，仍可查看和下载资料。</p>
               <p v-else-if="canClaim">
@@ -2023,7 +2252,7 @@ const confirm = window.confirm.bind(window),
                 只有待领取的记录可以一起领取。要登记已写，请只选择自己领取的未写项。
               </p>
               <div class="extra-actions" v-if="moreActions">
-                <div>
+                <div v-if="!mineSelected">
                   <ClipboardList />
                   <div>
                     <b>交给 AI 助手（Agent）</b>
@@ -2031,7 +2260,11 @@ const confirm = window.confirm.bind(window),
                       预览并复制资料清单，粘贴给已连接平台的助手。不会自动发送正文或附件。
                     </p>
                   </div>
-                  <el-button @click="shareSelection()">预览资料清单</el-button>
+                  <el-button
+                    :disabled="ids.length > 100"
+                    @click="shareSelection()"
+                    >预览资料清单</el-button
+                  >
                 </div>
                 <template v-if="canWrite">
                   <div>
@@ -2219,7 +2452,7 @@ const confirm = window.confirm.bind(window),
         v-else
         :key="page === 4 ? 'platform' : pid"
         :platform="page === 4"
-        v-model:platform-tab="platformTab"
+        :platform-tab="activeSetting.id"
         :users="users"
         :me="me"
         :project="project"
@@ -2353,8 +2586,14 @@ const confirm = window.confirm.bind(window),
         }}</el-button></template
       >
     </el-dialog>
-    <el-dialog :model-value="!!retest" title="追加复测" @close="retest = null"
-      ><div class="stack" v-if="retest">
+    <el-dialog
+      :model-value="!!retest"
+      title="追加复测"
+      @close="retest = null"
+      :show-close="!savingRetest"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!savingRetest"
+      ><div class="stack" v-if="retest && detail" :inert="savingRetest">
         <el-input placeholder="复测结论" v-model="retest.conclusion" /><el-input
           type="textarea"
           placeholder="备注"
@@ -2370,10 +2609,9 @@ const confirm = window.confirm.bind(window),
         ><el-checkbox v-model="retest.retest_pending">仍需复测</el-checkbox
         ><el-button
           type="primary"
-          @click="
-            act('add_retest', detail, retest);
-            retest = null;
-          "
+          :disabled="!retest.conclusion.trim()"
+          :loading="savingRetest"
+          @click="submitRetest"
           >登记复测</el-button
         >
       </div></el-dialog
@@ -2405,26 +2643,54 @@ const confirm = window.confirm.bind(window),
       @close="detail = null"
       class="finding-detail"
       size="65%"
-      :title="detail?.number + ' · ' + detail?.title"
+      :title="detail?.title"
     >
       <template v-if="detail"
         ><div class="detail-meta">
+          <code>{{ detail.number }}</code>
           <b>v{{ detail.version }}</b
           ><span>{{ detail.assignee || "未领取" }}</span
           ><span>{{ states[detail.writing_status] }}</span
           ><small class="truncate" :title="detail.id">{{ detail.id }}</small>
         </div>
+        <section
+          v-if="detail.handoff && unfinished(detail)"
+          class="handoff-note"
+        >
+          <b
+            >{{ detail.handoff.by }}
+            {{ detail.handoff.previous_assignee ? "转交给" : "分配给" }}
+            {{ detail.assignee }}</b
+          >
+          <small
+            v-if="
+              detail.handoff.previous_assignee &&
+              detail.handoff.previous_assignee !== detail.handoff.by
+            "
+            >原负责人 {{ detail.handoff.previous_assignee }}</small
+          >
+          <small>{{ new Date(detail.handoff.time).toLocaleString() }}</small>
+          <p>{{ detail.handoff.reason }}</p>
+        </section>
         <div v-if="detail.folder" class="detail-folder">
           <Folder :size="15" />{{ detail.folder }}
         </div>
         <AssetLinks :row="detail" @select="filterAsset" />
         <div class="bar detail-actions">
           <template v-if="canWrite">
-            <el-button @click="edit(detail)">编辑</el-button
+            <el-button :icon="PencilLine" @click="edit(detail)">编辑</el-button
             ><el-button
               v-if="unfinished(detail) && !detail.assignee"
+              type="primary"
+              :icon="CheckCheck"
               @click="act('claim_finding', detail)"
               >领取</el-button
+            >
+            <el-button
+              v-if="me.admin && unfinished(detail) && !detail.assignee"
+              :icon="UserPlus"
+              @click="startTask('assign', detail)"
+              >分配给成员</el-button
             >
             <template
               v-if="
@@ -2435,6 +2701,14 @@ const confirm = window.confirm.bind(window),
             >
               <el-button
                 v-if="detail.assignee === me.user"
+                :icon="ClipboardList"
+                @click="shareSelection(undefined, [detail])"
+                >生成 Agent 清单</el-button
+              >
+              <el-button
+                v-if="detail.assignee === me.user"
+                type="primary"
+                :icon="CheckCheck"
                 @click="startTask('written', detail)"
                 >登记已写</el-button
               >
@@ -2447,7 +2721,8 @@ const confirm = window.confirm.bind(window),
               >撤销合并</el-button
             >
           </template>
-          <el-button @click="chooseCompare">对比其他记录</el-button
+          <el-button :icon="GitCompare" @click="chooseCompare"
+            >对比其他记录</el-button
           ><el-button v-if="compare" @click="compare = null"
             >关闭对比</el-button
           >
@@ -2619,7 +2894,7 @@ const confirm = window.confirm.bind(window),
         <History
           :key="detail.id"
           :finding="detail"
-          :activity="activity"
+          :load-activity="loadActivity"
           :lead="true"
           :write="canWrite"
           :states="states"
@@ -2638,14 +2913,22 @@ const confirm = window.confirm.bind(window),
       :close-on-press-escape="!saving"
       :title="draft?.id ? '编辑漏洞' : '登记漏洞'"
       @close="draft = null"
-      ><template v-if="draft">
+      ><div
+        v-if="draft"
+        class="finding-editor"
+        :inert="saving"
+        :aria-busy="saving"
+      >
         <el-input placeholder="标题（可选）" v-model="draft.title" /><el-input
           type="textarea"
           :rows="9"
           placeholder="只提交已选片段"
           v-model="draft.content"
         /><el-input v-model="draft.tags" placeholder="标签，以逗号分隔" />
-        <details class="extras folder-extra" :open="!!detail?.folder">
+        <details
+          class="extras folder-extra"
+          :open="!!(draft.id ? detail?.folder : filter.folder)"
+        >
           <summary>
             文件夹（可选）<span
               v-if="draft.folder"
@@ -2707,6 +2990,22 @@ const confirm = window.confirm.bind(window),
             <el-checkbox v-model="draft.retest_pending">待复测</el-checkbox>
           </div>
         </details>
+        <section v-if="draft.attachments.length" class="existing-files">
+          <b>已有附件 · 保留 {{ retained.length }} 个</b>
+          <small
+            >移除仅在保存后生效，历史版本仍保留原文件。替换时请先移除，再添加同路径文件。</small
+          >
+          <div v-for="b in draft.attachments" :key="b.id" class="bar">
+            <span class="truncate" :title="b.path">
+              <s v-if="draft.removed.has(b.id)">{{ b.path }}</s>
+              <template v-else>{{ b.path }}</template>
+            </span>
+            <small>{{ b.size }} B</small>
+            <el-button @click="toggleAttachment(b.id)" :disabled="saving">
+              {{ draft.removed.has(b.id) ? "撤销移除" : "移除已有附件" }}
+            </el-button>
+          </div>
+        </section>
         <div class="bar">
           <label class="picker"
             >添加文件<input
@@ -2738,12 +3037,12 @@ const confirm = window.confirm.bind(window),
         </div>
         <el-button type="primary" :loading="saving" @click="save"
           >保存记录</el-button
-        ></template
-      ></el-dialog
+        >
+      </div></el-dialog
     >
     <el-dialog
       :model-value="!!taskDialog"
-      :title="taskTitles[taskDialog]"
+      :title="taskTitle"
       width="min(530px,94vw)"
       append-to-body
       :close-on-click-modal="false"
@@ -2751,11 +3050,12 @@ const confirm = window.confirm.bind(window),
       :close-on-press-escape="!submitting"
       @close="taskDialog = ''"
     >
-      <div class="stack" v-if="taskDialog">
+      <div class="stack" v-if="taskDialog" :inert="submitting">
         <small>共 {{ taskRows.length }} 条</small>
         <div style="max-height: 190px; overflow: auto">
           <div v-for="f in taskRows" :key="f.id">
-            {{ f.number }} · {{ f.title }} · v{{ f.version }} · {{ f.assignee }}
+            {{ f.number }} · {{ f.title }} · v{{ f.version }} ·
+            {{ f.assignee || "未领取" }}
           </div>
         </div>
         <template v-if="taskDialog === 'written'">
@@ -2773,30 +3073,47 @@ const confirm = window.confirm.bind(window),
             v-if="taskDialog === 'assign'"
             v-model="taskName"
             placeholder="选择接手人"
+            aria-label="选择接手人"
             filterable
           >
             <el-option
-              v-for="id in Object.keys(project.members || {}).filter(
-                (id) => !taskRows.some((f) => f.assignee === id),
-              )"
-              :value="id"
-              :label="id"
+              v-for="person in recipients"
+              :key="person.id"
+              :value="person.id"
+              :label="
+                person.count == null
+                  ? person.id
+                  : person.id + ' · 未写 ' + person.count + ' 条'
+              "
             />
           </el-select>
+          <small v-if="taskDialog === 'assign'">{{
+            recipients.length
+              ? "接手人可在「转交给我的未写项」中查看以下交接说明。"
+              : "没有其他可选成员，请先在项目设置中添加成员。"
+          }}</small>
           <p v-else>
             归还后其他成员可直接领取，对应未写项将移出常规计划，历史保留。
           </p>
           <el-input
             v-model="taskReason"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }"
             :placeholder="
               taskDialog === 'assign'
-                ? '转交理由'
+                ? '转交理由、当前进度和下一步（必填）'
                 : '归还理由（回收他人时必填）'
             "
           />
         </template>
-        <el-button type="primary" :loading="submitting" @click="submitTask"
-          >确认{{ taskTitles[taskDialog] }}</el-button
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="
+            taskDialog === 'assign' && (!taskName || !taskReason.trim())
+          "
+          @click="submitTask"
+          >确认{{ taskTitle }}</el-button
         >
       </div>
     </el-dialog>

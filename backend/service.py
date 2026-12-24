@@ -104,6 +104,15 @@ def safe(path):
     return unicodedata.normalize("NFC", path).casefold()
 
 
+def check_attachment_paths(paths):
+    names = {safe(path) for path in paths}
+    check(len(names) == len(paths), "path_collision")
+    for name in names:
+        while "/" in name:
+            name = name.rsplit("/", 1)[0]
+            check(name not in names, "path_collision")
+
+
 def schedules(p):
     result = {}
     for report in p["reports"].values():
@@ -293,6 +302,7 @@ def search(p, a, user, counts=None, lead=False):
     tags = {tag.strip() for tag in a.get("tags", []) if tag.strip()}
     current, soon, cutoff = now(), now(2), now(-7)
     if counts is not None:
+        counts["workload"] = {}
         counts.update(
             dict.fromkeys(
                 (
@@ -303,6 +313,7 @@ def search(p, a, user, counts=None, lead=False):
                     "writing",
                     "stale",
                     "claimed",
+                    "incoming",
                     "review",
                     "duplicate",
                     "due",
@@ -394,6 +405,7 @@ def search(p, a, user, counts=None, lead=False):
                 delivered=status == "delivered",
                 stale=stale and (lead or f["assignee"] == user),
                 claimed=writing and f["assignee"] == user,
+                incoming=writing and f["assignee"] == user and bool(f.get("handoff")),
                 review=status == "drafted",
                 duplicate=f["id"] in pending,
                 due=deadline
@@ -409,6 +421,10 @@ def search(p, a, user, counts=None, lead=False):
             )
             if counts is not None:
                 counts["unique"] += 1
+                if queues["writing"]:
+                    owner = f["assignee"]
+                    workload = counts["workload"]
+                    workload[owner] = workload.get(owner, 0) + 1
                 for key, included in queues.items():
                     if key in counts and included:
                         counts[key] += 1
@@ -448,6 +464,7 @@ def search(p, a, user, counts=None, lead=False):
             report_status=status,
             writing_status=regular.get(f["id"], "unscheduled"),
             claimed_at=f.get("claimed_at"),
+            handoff=f.get("handoff") if f["assignee"] == user else None,
             stale=stale,
             attachment_count=len(f["attachment_ids"]),
             missing_count=len(f.get("missing", [])),
@@ -582,11 +599,13 @@ def finding(p, n, a, user, lead):
                 **pack(f, "assignee", "version"),
             )
             f["assignee"] = user
+            f.pop("handoff", None)
         elif n == "release_finding":
             check(f["assignee"], "not_claimed", 409)
             require(f["assignee"] == user or (lead and a.get("reason", "").strip()))
             detach_planned(p, {fid}, user, n, a.get("reason"))
             f["assignee"] = None
+            f.pop("handoff", None)
         else:
             require(lead or f["assignee"] == user)
             check(
@@ -594,6 +613,12 @@ def finding(p, n, a, user, lead):
                 and a["reason"].strip()
                 and a["assignee"] in p["members"]
                 and a["assignee"] != f["assignee"]
+            )
+            f["handoff"] = dict(
+                previous_assignee=f["assignee"],
+                by=user,
+                reason=a["reason"].strip(),
+                time=now(),
             )
             f["assignee"] = a["assignee"]
         f["claimed_at"] = now() if f["assignee"] else None
@@ -646,8 +671,8 @@ def finding(p, n, a, user, lead):
             f["title"] != f["number"] or f["content"].strip() or f["attachment_ids"],
             "empty_finding",
         )
-        paths = set()
         check(len(f["attachment_ids"]) <= 500)
+        paths = []
         for i in f["attachment_ids"]:
             b = get(files, i)
             check(
@@ -658,18 +683,11 @@ def finding(p, n, a, user, lead):
                 "attachment_incomplete",
                 409,
             )
-            path = safe(b["path"])
-            check(
-                path not in paths
-                and not any(
-                    path.startswith(other + "/") or other.startswith(path + "/")
-                    for other in paths
-                ),
-                "path_collision",
-            )
-            paths.add(path)
-            b["bound"] = fid
-        attached = {files[i]["path"] for i in f["attachment_ids"]}
+            paths.append(b["path"])
+        check_attachment_paths(paths)
+        for i in f["attachment_ids"]:
+            files[i]["bound"] = fid
+        attached = set(paths)
         f["manual_missing"] = sorted(set(a.get("missing", manual)) - attached)
         f["missing"] = sorted(
             (set(f["manual_missing"]) | images(f["content"])) - attached

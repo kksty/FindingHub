@@ -80,6 +80,15 @@ function status(row: any) {
           compact
           @select="(key, value) => $emit('asset', key, value)"
         />
+        <small
+          v-if="row.handoff && unfinished(row)"
+          class="transfer-summary truncate"
+          :title="row.handoff.reason"
+        >
+          {{ row.handoff.by }}
+          {{ row.handoff.previous_assignee ? "转交" : "分配" }} ·
+          {{ row.handoff.reason }}
+        </small>
       </div>
       <span class="phase" :data-phase="status(row)">{{ status(row) }}</span>
       <span class="owner">
@@ -117,6 +126,11 @@ function status(row: any) {
   </div>
 </template>
 <style scoped>
+.transfer-summary {
+  display: block;
+  color: var(--accent);
+  margin-top: var(--xs);
+}
 .row-folder {
   max-width: 100%;
   gap: var(--xs);
@@ -145,7 +159,7 @@ function status(row: any) {
 .headings {
   background: var(--subtle);
   color: var(--body);
-  font-size: var(--caption);
+  font-size: var(--label);
   font-weight: 600;
   border-radius: var(--radius) var(--radius) 0 0;
 }
@@ -175,7 +189,7 @@ time,
 .subject {
   font-weight: 600;
   color: var(--ink);
-  font-size: var(--text);
+  font-size: 15px;
   text-align: left;
   display: block;
   padding: 0;
@@ -194,7 +208,8 @@ time,
   gap: var(--xs);
 }
 .phase {
-  font-size: var(--caption);
+  font-size: var(--label);
+  white-space: nowrap;
   background: var(--subtle);
   padding: var(--xs) var(--sm);
   border-radius: var(--radius);
@@ -216,7 +231,10 @@ time,
   color: var(--accent);
   background: var(--tint);
 }
-[data-phase="已写"],
+[data-phase="已写"] {
+  color: #6544b9;
+  background: #f1edff;
+}
 [data-phase="已交付"] {
   color: var(--success);
   background: var(--success-bg);
@@ -242,7 +260,7 @@ em {
   white-space: nowrap;
 }
 .serial {
-  font-family: ui-monospace, Consolas, monospace;
+  font-family: var(--mono);
 }
 .no-results {
   text-align: center;

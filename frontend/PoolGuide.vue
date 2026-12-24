@@ -46,6 +46,7 @@ const stages = [
 ];
 const reminders = {
   claimed: "我领取的未写项",
+  incoming: "转交给我的未写项",
   duplicate: "疑似重复",
   retest: "待复测",
   incomplete: "缺少附件",
@@ -83,8 +84,8 @@ const reminders = {
         </li>
         <li>
           <b>领取并撰写</b
-          >在「待领取」里点击标题查看资料，点「领取」后由你负责。可下载资料包自行撰写，或从「更多操作」复制清单给已连接的
-          AI 助手。
+          >在「待领取」勾选记录，领取后可自行下载资料，或点「领取并生成 Agent
+          清单」。别人交给你的工作在「转交给我的未写项」中，点开详情可查看交接说明。
         </li>
         <li>
           <b>登记已写</b
@@ -209,7 +210,16 @@ const reminders = {
   background: var(--line);
 }
 .stages svg {
-  color: var(--muted);
+  color: var(--accent);
+}
+.available svg {
+  color: var(--warn);
+}
+.review svg {
+  color: #6544b9;
+}
+.delivered svg {
+  color: var(--success);
 }
 .stages button[aria-pressed="true"] svg {
   color: inherit;

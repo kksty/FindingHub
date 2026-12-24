@@ -336,6 +336,8 @@ def test_browser(hub, tmp_path):
         assert not page.get_by_label(cross["number"], exact=True).is_checked()
         page.get_by_role("button", name="登记漏洞").click()
         page.get_by_placeholder("标题（可选）").fill("虚构资料")
+        page.locator(".folder-extra summary").click()
+        page.get_by_placeholder("选择或输入路径").fill("资料 / 示例")
         page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
         directory = tmp_path / "figures"
         directory.mkdir()
@@ -346,6 +348,11 @@ def test_browser(hub, tmp_path):
         page.get_by_text("保存记录").click()
         page.get_by_text("虚构资料").first.click()
         page.get_by_text("<script>example</script>", exact=True).first.wait_for()
+        with page.expect_response("**/findings/get_activity"):
+            page.get_by_text("操作时间线", exact=False).first.click()
+        page.locator(".history-sections .person").filter(
+            has_text="查看详情"
+        ).first.wait_for()
         page.get_by_text("对比其他记录", exact=True).click()
         page.get_by_text("浏览全部", exact=True).wait_for()
         page.get_by_placeholder("输入编号或标题").fill(cross["number"])
@@ -370,11 +377,75 @@ def test_browser(hub, tmp_path):
         assert (
             c.get(ticket["url"], headers=headers(keys[0])).content == b"example fixture"
         )
+        assert info["folder"] == "资料/示例"
+        page.get_by_text("虚构资料", exact=True).first.click()
+        page.get_by_role("button", name="编辑", exact=True).click()
+        remove = page.get_by_role("button", name="移除已有附件")
+        remove.click()
+        page.get_by_role("button", name="撤销移除").click()
+        remove.click()
+        (directory / "demo 1.txt").write_bytes(b"replacement")
+        page.locator("input[webkitdirectory]").set_input_files(str(directory))
+        page.get_by_label("附件相对路径").wait_for()
+        page.get_by_text("保存记录").click()
+        page.locator(".el-drawer").wait_for(state="hidden")
+        updated = api("get_finding", finding_id=selected["id"])
+        assert len(updated["attachment_ids"]) == 1
+        assert updated["attachment_ids"] != info["attachment_ids"]
+        assert updated["attachments"][0]["path"] == "figures/demo 1.txt"
+        api(
+            "restore_revision",
+            finding_id=selected["id"],
+            expected_version=updated["version"],
+            revision=info["version"],
+        )
+        restored = api("get_finding", finding_id=selected["id"])
+        assert restored["attachments"] == info["attachments"]
+        page.get_by_text("虚构资料", exact=True).first.click()
+        page.locator(".detail-actions").get_by_text("更多操作").click()
+        page.get_by_role("menuitem", name="复测").click()
+        submit = page.get_by_role("button", name="登记复测")
+        assert submit.is_disabled()
+        conclusion = page.get_by_placeholder("复测结论")
+        conclusion.fill("示例复测通过")
+        page.route("**/findings/add_retest", lambda route: route.abort(), times=1)
+        submit.click()
+        page.locator(".el-message--error").first.wait_for()
+        assert conclusion.input_value() == "示例复测通过"
+        submit.click()
+        page.locator(".el-drawer").wait_for(state="hidden")
+        assert (
+            api("get_finding", finding_id=selected["id"])["retests"][-1]["conclusion"]
+            == "示例复测通过"
+        )
+        page.get_by_title("查看文件夹 · 资料/示例").first.click()
+        page.get_by_text("跨入口更新", exact=True).first.wait_for(state="hidden")
         page.get_by_role("button", name="登记漏洞").click()
+        assert page.get_by_placeholder("选择或输入路径").input_value() == "资料/示例"
         page.get_by_placeholder("标题（可选）").fill("纯标题示例")
+
+        def lose_response(route):
+            request = route.request
+            # hub.test is mapped only inside Chrome, not Playwright's HTTP client.
+            response = c.post(
+                "/api/v1/findings/create_finding",
+                json=request.post_data_json,
+                headers={"cookie": request.all_headers()["cookie"], "X-Client": "web"},
+            )
+            route.abort()
+            assert response.status_code == 200
+
+        page.route("**/findings/create_finding", lose_response, times=1)
+        with page.expect_event(
+            "requestfailed", predicate=lambda r: r.url.endswith("/create_finding")
+        ):
+            page.get_by_text("保存记录").click()
         page.get_by_text("保存记录").click()
         page.get_by_text("纯标题示例", exact=True).first.wait_for()
-        fid = api("search_findings", keyword="纯标题示例")["items"][0]["id"]
+        created = api("search_findings", keyword="纯标题示例")
+        assert created["total"] == 1
+        assert created["items"][0]["folder"] == "资料/示例"
+        fid = created["items"][0]["id"]
         rid = api(
             "create_report", name="纯标题批次", purpose="summary", finding_ids=[fid]
         )["id"]
@@ -405,6 +476,60 @@ def test_browser(hub, tmp_path):
         page.get_by_placeholder("报告成品名称").fill("本地成品")
         page.get_by_role("button", name="确认登记已写报告").click()
         current.get_by_text("已写", exact=True).wait_for()
+        work = api("create_finding", title="团队交接演示")
+        direct = api("create_finding", title="直接分配演示")
+        page.reload()
+        page.get_by_label(direct["number"], exact=True).check()
+        page.get_by_role("button", name="分配给成员", exact=True).click()
+        page.get_by_role("combobox", name="选择接手人").click()
+        page.get_by_role("option").filter(has_text=users[1]).click()
+        page.get_by_placeholder("转交理由、当前进度").fill("整理第一版")
+        page.get_by_role("button", name="确认分配给成员").click()
+        page.locator(".records .record").filter(has_text=direct["number"]).get_by_text(
+            users[1]
+        ).wait_for()
+        assigned = api("get_finding", keys[1], finding_id=direct["id"])
+        assert (
+            assigned["version"] == 2
+            and assigned["handoff"]["previous_assignee"] is None
+        )
+        assert (
+            api("search_findings", keys[1], queue="incoming", keyword="直接分配演示")[
+                "total"
+            ]
+            == 1
+        )
+        page.get_by_label(work["number"], exact=True).check()
+        page.get_by_role("button", name="领取并生成 Agent 清单").click()
+        manifest = json.loads(page.get_by_label("资料清单", exact=True).input_value())
+        assert manifest["arguments"]["expected_versions"] == {work["id"]: 2}
+        assert manifest["items"][0]["revision"] == 2
+        page.keyboard.press("Escape")
+        page.locator(".el-dialog:visible").wait_for(state="hidden")
+        page.get_by_label(work["number"], exact=True).check()
+        page.get_by_role("button", name="转交给成员", exact=True).click()
+        page.get_by_role("combobox", name="选择接手人").click()
+        page.get_by_role("option").filter(has_text=users[1]).click()
+        page.get_by_placeholder("转交理由、当前进度").fill("请继续整理")
+        page.get_by_role("button", name="确认转交给成员").click()
+        page.locator(".records .record").filter(has_text=work["number"]).get_by_text(
+            users[1]
+        ).wait_for()
+        api(
+            "assign_finding",
+            keys[1],
+            finding_id=work["id"],
+            expected_version=3,
+            assignee="admin",
+            reason="请确认图表",
+        )
+        page.get_by_role("button", name="转交给我的未写项").click()
+        page.locator(".transfer-summary").filter(has_text="请确认图表").wait_for()
+        page.get_by_text("团队交接演示", exact=True).click()
+        page.locator(".handoff-note").get_by_text("请确认图表").wait_for()
+        page.keyboard.press("Escape")
+        page.locator(".el-drawer").wait_for(state="hidden")
+        page.locator("nav button").nth(1).click()
         records = [api("create_finding", title=f"分页示例{i:02}") for i in range(21)]
         query = page.get_by_placeholder("搜索编号、标题或正文")
         query.fill("分页示例")
@@ -791,7 +916,15 @@ def test_web_team(hub, tmp_path):
         assert not page.get_by_role("tab", name="项目成员").count()
         assert not page.locator("aside .el-select").count()
         page.get_by_text("全平台备份", exact=True).wait_for()
+        page.get_by_role("tab", name="自动备份").press("ArrowDown")
+        page.get_by_role("heading", name="我的账号", exact=True).wait_for()
+        page.set_viewport_size({"width": 375, "height": 812})
         page.get_by_role("tab", name="用户管理").click()
+        page.get_by_placeholder("搜索账号或名称").fill("no-such-" + uid())
+        page.get_by_text("没有匹配的账号").wait_for()
+        page.get_by_placeholder("搜索账号或名称").fill("")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 1440, "height": 940})
         page.get_by_text("新建用户", exact=True).first.click()
         page.get_by_placeholder("用户账号").fill(username)
         page.get_by_placeholder("新密码，至少 8 位").fill(pw)
@@ -804,6 +937,10 @@ def test_web_team(hub, tmp_path):
         page.get_by_role("button", name="已设为默认项目").wait_for()
         page.get_by_role("tab", name="项目时区").click()
         page.get_by_text("中国标准时间", exact=False).first.wait_for()
+        page.get_by_role("tab", name="项目管理").click()
+        page.get_by_label("字段约定", exact=True).fill("按资料来源分类")
+        page.get_by_role("button", name="保存约定").click()
+        page.get_by_text("字段约定已更新").wait_for()
         page.get_by_role("tab", name="项目成员").click()
         page.locator(".team .el-select__input:visible").first.click()
         page.locator(".el-select-dropdown__item").filter(has_text=username).last.click()
@@ -865,6 +1002,22 @@ def test_web_team(hub, tmp_path):
         page.get_by_text("我的视图", exact=True).first.click()
         page.locator(".person").filter(has_text="本次核对").wait_for()
         browser.close()
+
+
+def test_attachment_path_conflicts():
+    from backend.service import Error, check_attachment_paths
+
+    check_attachment_paths([f"images/group/{i}.png" for i in range(500)])
+    check_attachment_paths(["a", "ab/c", "ab/d"])
+    for paths in (
+        ["a", "A/test/b"],
+        ["A/test/b", "a"],
+        ["café.png", "cafe\u0301.PNG"],
+        ["dir/a", "dir/a"],
+    ):
+        with pytest.raises(Error) as error:
+            check_attachment_paths(paths)
+        assert error.value.body["code"] == "path_collision"
 
 
 def test_markdown_refs_and_versions(hub):
@@ -1506,6 +1659,10 @@ def test_workspace_skill(hub, tmp_path):
         "claim_finding",
         body=dict(finding_id=fid, expected_version=1, idempotency_key=uid()),
     )
+    inbox = other("inbox")
+    assert inbox["project_id"] == second and inbox["total"] == 1
+    assert inbox["items"][0]["version"] == claimed["version"]
+    assert other("inbox", "incoming")["total"] == 0
     result = other(
         "call",
         "record_written_report",
@@ -1743,17 +1900,37 @@ def test_pool_handoff(hub):
         items=entries([d], 2, assignee="admin", reason="交接"),
     )
     assert queue("claimed", keys[0]) == {b, d}
+    assert queue("incoming", keys[0]) == {d}
+    assert not queue("incoming")
+    incoming = asyncio.run(
+        remote(
+            keys[0],
+            "search_findings",
+            project_id=pid,
+            queue="incoming",
+            keyword="分工演示",
+        )
+    )
+    handoff = incoming["items"][0]["handoff"]
+    assert handoff["by"] == handoff["previous_assignee"] == users[1]
+    assert handoff["reason"] == "交接"
+    stats = api("get_statistics")
+    assert stats["incoming"] == api("search_findings", queue="incoming")["total"]
+    assert sum(stats["workload"].values()) == stats["writing"]
     api(
         "batch_manage_findings",
         action="assign",
         items=entries([d], 3, assignee=users[1], reason="调整"),
     )
+    assert queue("incoming") == {d} and not queue("incoming", keys[0])
     api(
         "batch_manage_findings",
         action="release",
         items=entries([d], 4, reason="人员调整"),
     )
     assert queue("available") == {d}
+    assert not api("get_finding", finding_id=d).get("handoff")
+    assert not queue("incoming")
     api(
         "update_report_status",
         member,
@@ -1764,6 +1941,46 @@ def test_pool_handoff(hub):
     )
     assert not queue("review")
     api("claim_finding", member, 409, finding_id=a, expected_version=2)
+
+
+def test_handoff_preserves_sibling_plan(hub):
+    _, users, keys, _, _, api = hub
+    a, b = [api("create_finding", title=uid())["id"] for _ in range(2)]
+    report = api("create_report", name=uid(), purpose="regular", finding_ids=[a, b])
+    assert users[1] in api("get_project")["active_members"]
+    api("claim_finding", finding_id=a, expected_version=1)
+    api(
+        "assign_finding",
+        finding_id=a,
+        expected_version=2,
+        assignee=users[1],
+        reason="续写",
+    )
+    api("update_finding", keys[1], finding_id=a, expected_version=3, title="补充")
+    assert api("get_finding", finding_id=a)["handoff"]["reason"] == "续写"
+    api("release_finding", keys[1], finding_id=a, expected_version=4)
+    after = api("get_report", report_id=report["id"])
+    assert not after["cancelled"]
+    assert [item["finding_id"] for item in after["items"]] == [b]
+    assert api("get_finding", finding_id=b)["version"] == 1
+    api("claim_finding", finding_id=b, expected_version=1)
+    api(
+        "assign_finding",
+        finding_id=b,
+        expected_version=2,
+        assignee=users[1],
+        reason="补写",
+    )
+    query = dict(keyword=api("get_finding", finding_id=b)["number"], queue="incoming")
+    assert api("search_findings", keys[1], **query)["total"] == 1
+    api(
+        "record_written_report",
+        keys[1],
+        finding_ids=[b],
+        expected_versions={b: 3},
+        name=uid(),
+    )
+    assert api("search_findings", keys[1], **query)["total"] == 0
 
 
 def test_stale_claim_scope():
@@ -1821,6 +2038,17 @@ def test_paged_search_matches_filtered_search(hub):
             assert sorted(found) == sorted(expected)
     api("search_findings", code=400, keyword=term, cursor=rows[2]["id"])
     api("search_findings", code=400, keyword=term, limit=0)
+    api("claim_finding", finding_id=rows[0]["id"], expected_version=1)
+    for filters in (
+        dict(assignee="admin"),
+        dict(unclaimed=True),
+        dict(created_by="admin", unclaimed=True),
+    ):
+        args = dict(keyword=term, limit=2, **filters)
+        page = api("search_findings", **args)
+        reference = api("search_findings", tags=[], **args)
+        for key in ("items", "total", "next_cursor"):
+            assert page[key] == reference[key]
 
 
 def test_skill_credential_lifetime_and_revocation(hub, monkeypatch):

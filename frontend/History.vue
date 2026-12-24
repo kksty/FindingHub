@@ -9,10 +9,10 @@ import {
   Clock3,
 } from "@lucide/vue";
 import AssetLinks from "./AssetLinks.vue";
-import { ref } from "vue";
+import { ref, computed, watch, shallowRef } from "vue";
 const props = defineProps<{
   finding: any;
-  activity: any[];
+  loadActivity: (id: string) => Promise<any[]>;
   lead: boolean;
   write: boolean;
   states: Record<string, string>;
@@ -48,104 +48,136 @@ const relations: Record<string, string> = {
   independent: "保持独立",
   merged: "已合并",
 };
+
+const active = ref<string[]>([]);
+const activity = shallowRef<any[]>();
+const loading = ref(false);
+const failed = ref(false);
+async function timeline() {
+  if (loading.value || activity.value) return;
+  loading.value = true;
+  failed.value = false;
+  try {
+    activity.value = await props.loadActivity(props.finding.id);
+  } catch {
+    failed.value = true;
+  } finally {
+    loading.value = false;
+  }
+}
+watch(
+  () => active.value.includes("activity"),
+  (show) => {
+    if (show) void timeline();
+  },
+);
+const dateFormat = computed(
+  () =>
+    new Intl.DateTimeFormat("zh-CN", {
+      dateStyle: "short",
+      timeStyle: "medium",
+      hour12: false,
+      timeZone: props.timezone,
+    }),
+);
 function stamp(value: string) {
-  return value
-    ? new Date(value).toLocaleString("zh-CN", {
-        hour12: false,
-        timeZone: props.timezone,
-      })
-    : "";
+  return value ? dateFormat.value.format(new Date(value)) : "";
 }
 </script>
 <template>
-  <el-collapse class="history-sections">
-    <el-collapse-item>
+  <el-collapse v-model="active" class="history-sections">
+    <el-collapse-item name="versions">
       <template #title
         ><span class="history-title"
           ><GitBranch :size="16" />修订历史<small>{{
             finding.revisions.length
           }}</small></span
         ></template
-      >
-      <el-select v-model="selected" aria-label="查看修订版本"
-        ><el-option
-          v-for="x in [...finding.revisions].reverse()"
-          :key="x.version"
-          :value="x.version"
-          :label="
-            'v' +
-            x.version +
-            ' · ' +
-            (actions[x.action] || x.action) +
-            ' · ' +
-            x.user +
-            ' · ' +
-            stamp(x.time)
-          "
-      /></el-select>
-      <template v-for="x in finding.revisions"
-        ><div v-if="selected === x.version">
-          <div class="bar">
-            <b>{{ x.title }}</b><small
-              >附件 {{ x.attachment_ids.length }} 个</small
-            ><el-button
-              v-if="lead && write && selected !== finding.version"
-              @click="emit('restore', selected)"
-              >恢复为新版本</el-button
-            >
-          </div>
-          <p v-if="x.folder">文件夹 · {{ x.folder }}</p>
-          <AssetLinks :row="x" readonly />
-          <pre>{{ x.content || "仅附件" }}</pre>
-          <p v-if="x.reason">理由 · {{ x.reason }}</p>
-        </div></template
-      >
-    </el-collapse-item>
-    <el-collapse-item>
+      ><template v-if="active.includes('versions')">
+        <el-select v-model="selected" aria-label="查看修订版本"
+          ><el-option
+            v-for="x in [...finding.revisions].reverse()"
+            :key="x.version"
+            :value="x.version"
+            :label="
+              'v' +
+              x.version +
+              ' · ' +
+              (actions[x.action] || x.action) +
+              ' · ' +
+              x.user +
+              ' · ' +
+              stamp(x.time)
+            "
+        /></el-select>
+        <template v-for="x in finding.revisions"
+          ><div v-if="selected === x.version">
+            <div class="bar">
+              <b>{{ x.title }}</b><small
+                >附件 {{ x.attachment_ids.length }} 个</small
+              ><el-button
+                v-if="lead && write && selected !== finding.version"
+                @click="emit('restore', selected)"
+                >恢复为新版本</el-button
+              >
+            </div>
+            <p v-if="x.folder">文件夹 · {{ x.folder }}</p>
+            <AssetLinks :row="x" readonly />
+            <pre>{{ x.content || "仅附件" }}</pre>
+            <p v-if="x.reason">理由 · {{ x.reason }}</p>
+          </div></template
+        >
+      </template></el-collapse-item
+    >
+    <el-collapse-item name="sources">
       <template #title
         ><span class="history-title"
           ><Users :size="16" />原始贡献<small>{{
             finding.discoveries.length
           }}</small></span
         ></template
-      >
-      <el-button
-        v-if="write"
-        @click="source = { content: '', source_ref: '', discovered_by: '' }"
-        >补充来源</el-button
-      >
-      <div class="stack" v-if="source">
-        <el-input v-model="source.source_ref" placeholder="来源引用" /><el-input
-          v-model="source.discovered_by"
-          placeholder="实际发现者"
-        /><el-input
-          type="textarea"
-          v-model="source.content"
-          placeholder="仅粘贴获准保存的原始片段"
-        />
-        <div>
-          <el-button
-            type="primary"
-            :disabled="!source.content.trim()"
-            @click="emit('source', source)"
-            >保存贡献</el-button
-          ><el-button @click="source = null">取消</el-button>
+      ><template v-if="active.includes('sources')">
+        <el-button
+          v-if="write"
+          @click="source = { content: '', source_ref: '', discovered_by: '' }"
+          >补充来源</el-button
+        >
+        <div class="stack" v-if="source">
+          <el-input
+            v-model="source.source_ref"
+            placeholder="来源引用"
+          /><el-input
+            v-model="source.discovered_by"
+            placeholder="实际发现者"
+          /><el-input
+            type="textarea"
+            v-model="source.content"
+            placeholder="仅粘贴获准保存的原始片段"
+          />
+          <div>
+            <el-button
+              type="primary"
+              :disabled="!source.content.trim()"
+              @click="emit('source', source)"
+              >保存贡献</el-button
+            ><el-button @click="source = null">取消</el-button>
+          </div>
         </div>
-      </div>
-      <div v-for="d in finding.discoveries" :key="d.id">
-        <div class="bar">
-          <small v-if="d.import_id"
-            >{{ d.source }} · 第 {{ d.row }} 行 · {{ d.client_ref }} ·
-            {{ d.import_id }}</small
-          >
-          <b>{{ d.source_ref || d.source || "未填写来源" }}</b>发现者
-          {{ d.discovered_by || "未填写" }} · {{ d.submitted_by }} 提交
-          <small>{{ stamp(d.time) }}</small>
+        <div v-for="d in finding.discoveries" :key="d.id">
+          <div class="bar">
+            <small v-if="d.import_id"
+              >{{ d.source }} · 第 {{ d.row }} 行 · {{ d.client_ref }} ·
+              {{ d.import_id }}</small
+            >
+            <b>{{ d.source_ref || d.source || "未填写来源" }}</b>发现者
+            {{ d.discovered_by || "未填写" }} · {{ d.submitted_by }} 提交
+            <small>{{ stamp(d.time) }}</small>
+          </div>
+          <pre>{{ d.content || "仅附件" }}</pre>
         </div>
-        <pre>{{ d.content || "仅附件" }}</pre>
-      </div>
-    </el-collapse-item>
-    <el-collapse-item>
+      </template></el-collapse-item
+    >
+    <el-collapse-item name="related">
       <template #title
         ><span class="history-title"
           ><Link2 :size="16" />关联与合并来源<small>{{
@@ -154,95 +186,106 @@ function stamp(value: string) {
             Number(!!finding.merged_into)
           }}</small></span
         ></template
-      >
-      <p
-        v-if="
-          !finding.current_relations.length &&
-          !finding.merged_sources.length &&
-          !finding.merged_into
-        "
-      >
-        暂无关联
-      </p>
-      <el-button
-        v-if="finding.merged_into"
-        @click="emit('open', finding.merged_into)"
-        >查看合并后的主记录</el-button
-      >
-      <div v-for="r in finding.current_relations" class="person">
-        <b>{{ relations[r.relation] }}</b>{{ r.reason }}
-        <el-button @click="emit('compare', r.peer_id)">并排查看</el-button>
-      </div>
-      <div v-for="s in finding.merged_sources" class="person">
-        <b>{{ s.number }}</b>{{ s.discoveries.length }} 条原始贡献 ·
-        {{ s.attachment_ids.length }} 份附件
-        <el-button @click="emit('open', s.id)">查看原记录</el-button>
-      </div>
-    </el-collapse-item>
-    <el-collapse-item>
+      ><template v-if="active.includes('related')">
+        <p
+          v-if="
+            !finding.current_relations.length &&
+            !finding.merged_sources.length &&
+            !finding.merged_into
+          "
+        >
+          暂无关联
+        </p>
+        <el-button
+          v-if="finding.merged_into"
+          @click="emit('open', finding.merged_into)"
+          >查看合并后的主记录</el-button
+        >
+        <div v-for="r in finding.current_relations" class="person">
+          <b>{{ relations[r.relation] }}</b>{{ r.reason }}
+          <el-button @click="emit('compare', r.peer_id)">并排查看</el-button>
+        </div>
+        <div v-for="s in finding.merged_sources" class="person">
+          <b>{{ s.number }}</b>{{ s.discoveries.length }} 条原始贡献 ·
+          {{ s.attachment_ids.length }} 份附件
+          <el-button @click="emit('open', s.id)">查看原记录</el-button>
+        </div>
+      </template></el-collapse-item
+    >
+    <el-collapse-item name="reports">
       <template #title
         ><span class="history-title"
           ><NotebookTabs :size="16" />报告记录<small>{{
             finding.report_history.length
           }}</small></span
         ></template
-      >
-      <p v-if="!finding.report_history.length">尚无报告记录</p>
-      <div v-for="r in finding.report_history" class="person">
-        <b>{{ r.name }}</b>v{{ r.revision }} · {{ r.owner }} ·
-        {{
-          r.cancelled && r.status !== "delivered" ? "已取消" : states[r.status]
-        }}
-        {{ stamp(r.delivered_at)
-        }}<el-button @click="emit('report', r.id)">查看报告</el-button>
-      </div>
-    </el-collapse-item>
-    <el-collapse-item>
+      ><template v-if="active.includes('reports')">
+        <p v-if="!finding.report_history.length">尚无报告记录</p>
+        <div v-for="r in finding.report_history" class="person">
+          <b>{{ r.name }}</b>v{{ r.revision }} · {{ r.owner }} ·
+          {{
+            r.cancelled && r.status !== "delivered"
+              ? "已取消"
+              : states[r.status]
+          }}
+          {{ stamp(r.delivered_at)
+          }}<el-button @click="emit('report', r.id)">查看报告</el-button>
+        </div>
+      </template></el-collapse-item
+    >
+    <el-collapse-item name="retests">
       <template #title
         ><span class="history-title"
           ><ClipboardCheck :size="16" />复测记录<small>{{
             finding.retests.length
           }}</small></span
         ></template
-      >
-      <p v-if="!finding.retests.length">暂无复测</p>
-      <div v-for="r in finding.retests">
-        <div class="bar">
-          <b>{{ r.conclusion }}</b>{{ r.user }} · {{ stamp(r.time) }} ·
-          {{ r.evidence?.length || 0 }} 份证据
+      ><template v-if="active.includes('retests')">
+        <p v-if="!finding.retests.length">暂无复测</p>
+        <div v-for="r in finding.retests">
+          <div class="bar">
+            <b>{{ r.conclusion }}</b>{{ r.user }} · {{ stamp(r.time) }} ·
+            {{ r.evidence?.length || 0 }} 份证据
+          </div>
+          <pre v-if="r.notes">{{ r.notes }}</pre>
         </div>
-        <pre v-if="r.notes">{{ r.notes }}</pre>
-      </div>
-    </el-collapse-item>
-    <el-collapse-item>
+      </template></el-collapse-item
+    >
+    <el-collapse-item name="metadata">
       <template #title
         ><span class="history-title"
           ><Braces :size="16" />元数据<small>{{
             Object.keys(finding.metadata || {}).length
           }}</small></span
         ></template
-      >
-      <pre v-if="Object.keys(finding.metadata || {}).length">{{
-        finding.metadata
-      }}</pre>
-      <p v-else>暂无元数据</p>
-    </el-collapse-item>
-    <el-collapse-item>
+      ><template v-if="active.includes('metadata')">
+        <pre v-if="Object.keys(finding.metadata || {}).length">{{
+          finding.metadata
+        }}</pre>
+        <p v-else>暂无元数据</p>
+      </template></el-collapse-item
+    >
+    <el-collapse-item name="activity">
       <template #title
         ><span class="history-title"
           ><Clock3 :size="16" />操作时间线<small>{{
-            activity.length
+            activity?.length
           }}</small></span
         ></template
-      >
-      <p v-if="!activity.length">暂无操作记录</p>
-      <div class="person" v-for="x in activity" :key="x.id">
-        <small>{{ stamp(x.time) }}</small><b>{{
-          actions[x.action] || x.action
-        }}</b
-        >{{ x.user }} · {{ x.client }} ·
-        {{ x.result === "ok" ? "成功" : x.result }}
-      </div></el-collapse-item
+      ><template v-if="active.includes('activity')">
+        <p v-if="loading">正在加载操作记录…</p>
+        <el-button v-else-if="failed" @click="timeline"
+          >加载失败，重试</el-button
+        >
+        <p v-else-if="!activity?.length">暂无操作记录</p>
+        <div class="person" v-for="x in activity" :key="x.id">
+          <small>{{ stamp(x.time) }}</small><b>{{
+            actions[x.action] || x.action
+          }}</b
+          >{{ x.user }} · {{ x.client }} ·
+          {{ x.result === "ok" ? "成功" : x.result }}
+        </div></template
+      ></el-collapse-item
     >
   </el-collapse>
 </template>

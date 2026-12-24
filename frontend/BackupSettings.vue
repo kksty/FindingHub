@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from "vue";
 import { ElMessage } from "element-plus";
+import {
+  DatabaseBackup,
+  CalendarClock,
+  Activity,
+  Save,
+  Play,
+} from "@lucide/vue";
 const props = defineProps<{ api: Function }>();
 const status = ref<any>(),
   form = ref<any>(),
@@ -48,7 +55,7 @@ async function save(manual = false) {
   <el-alert v-if="failure" type="error" :title="failure" />
   <div class="stack" v-if="form">
     <section class="scope">
-      <h3>全平台备份</h3>
+      <h3><DatabaseBackup />全平台备份</h3>
       <p>
         所有项目（含已归档项目）共用一份计划。每次保存平台数据库和附件，包括账号、权限、漏洞、报告和操作记录。
       </p>
@@ -59,24 +66,28 @@ async function save(manual = false) {
     </section>
     <div class="backup-grid">
       <section class="stack">
-        <h3>备份计划</h3>
+        <h3><CalendarClock />备份计划</h3>
         <el-checkbox v-model="form.enabled">启用定期备份</el-checkbox>
-        <div class="bar">
-          每
-          <el-input-number
-            v-model="form.days"
-            :min="1"
-            :max="3650"
-            :precision="0"
-          />
-          天一次，保留最近
-          <el-input-number
-            v-model="form.keep_count"
-            :min="1"
-            :max="100"
-            :precision="0"
-          />
-          份
+        <div class="intervals">
+          <label
+            >备份间隔（天）
+            <el-input-number
+              aria-label="备份间隔（天）"
+              v-model="form.days"
+              :min="1"
+              :max="3650"
+              :precision="0"
+            /> </label
+          ><label
+            >保留数量（份）
+            <el-input-number
+              aria-label="保留数量（份）"
+              v-model="form.keep_count"
+              :min="1"
+              :max="100"
+              :precision="0"
+            />
+          </label>
         </div>
         <label>备份目录（相对于备份根目录）</label>
         <el-input
@@ -89,17 +100,18 @@ async function save(manual = false) {
           backup。更换目录后旧目录不清理。手动备份也参与轮换，升级前备份单独保存。</small
         >
         <div class="bar">
-          <el-button type="primary" :loading="busy" @click="save()"
+          <el-button type="primary" :icon="Save" :loading="busy" @click="save()"
             >保存计划</el-button
           ><el-button
             :disabled="busy || status.requested || status.state === 'running'"
+            :icon="Play"
             @click="save(true)"
             >按已保存设置立即备份</el-button
           >
         </div>
       </section>
       <section class="stack">
-        <h3>运行状态</h3>
+        <h3><Activity />运行状态</h3>
         <div>
           <el-tag :type="status.enabled ? 'success' : 'info'">{{
             status.enabled
@@ -142,6 +154,40 @@ async function save(manual = false) {
   </div>
 </template>
 <style scoped>
+h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sm);
+}
+h3 svg {
+  color: var(--accent);
+  width: 19px;
+  height: 19px;
+}
+.intervals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: var(--md);
+}
+.intervals label {
+  display: grid;
+  gap: var(--sm);
+  min-width: 0;
+}
+.backup-grid .bar {
+  margin: 0;
+  gap: var(--sm);
+}
+.backup-grid section:last-child {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  align-self: start;
+}
+.backup-grid p,
+.scope p {
+  font-size: var(--text);
+}
 .scope {
   background: var(--subtle);
   border-radius: var(--radius);
@@ -166,9 +212,9 @@ async function save(manual = false) {
   margin: 0;
 }
 .backup-grid .el-input-number {
-  width: 124px;
+  width: 100%;
 }
-@media (max-width: 1050px) {
+@container (max-width: 740px) {
   .backup-grid {
     grid-template-columns: 1fr;
   }

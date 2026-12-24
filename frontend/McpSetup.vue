@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount } from "vue";
+import { Cable, FileCog, Download, Copy, Terminal } from "@lucide/vue";
 const props = defineProps<{ me: any }>();
 const client = ref("DSH"),
   password = ref(""),
@@ -179,14 +180,14 @@ async function copy() {
 </script>
 <template>
   <div class="setup stack">
-    <h3>通过 MCP 连接个人 Agent</h3>
+    <h3><Cable />通过 MCP 连接个人 Agent</h3>
     <el-alert
       type="warning"
       :closable="false"
       title="全局 MCP 会在其他工作区显示工具。仅在报告项目使用 Hub 时请选项目级 Skill。"
     />
     <p>
-      当前账号 <b>{{ me.user }}</b>　·　{{ endpoint }}
+      当前账号 <b>{{ me.user }}</b>　·　<code>{{ endpoint }}</code>
     </p>
     <div class="bar">
       <el-select
@@ -213,6 +214,7 @@ async function copy() {
         type="primary"
         :loading="busy"
         :disabled="!password"
+        :icon="FileCog"
         @click="generate"
         >一键生成 MCP 配置</el-button
       >
@@ -233,13 +235,15 @@ async function copy() {
       <el-button v-if="canSave" type="primary" :disabled="busy" @click="save"
         >保存到客户端目录</el-button
       >
-      <el-button @click="download" :disabled="busy">下载配置文件</el-button>
-      <el-button v-if="canCopy" @click="copy" :disabled="busy"
+      <el-button @click="download" :icon="Download" :disabled="busy"
+        >下载配置文件</el-button
+      >
+      <el-button v-if="canCopy" @click="copy" :icon="Copy" :disabled="busy"
         >复制配置</el-button
       >
       <el-button link @click="reset" :disabled="busy">清除本页配置</el-button>
     </div>
-    <h3>{{ client }} · 首次配置</h3>
+    <h3><Terminal />{{ client }} · 首次配置</h3>
     <template v-if="client === 'DSH'">
       <p>
         在运行 DSH 的电脑上，<span v-if="canSave"
@@ -274,10 +278,35 @@ async function copy() {
 </template>
 <style scoped>
 .setup {
-  max-width: 760px;
-  padding: var(--md) 0;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 920px;
+}
+.setup h3 {
+  display: flex;
+  gap: var(--sm);
+  align-items: center;
+}
+.setup h3:not(:first-child) {
+  border-top: 1px solid var(--line);
+  margin-top: var(--sm);
+  padding-top: var(--xl);
+}
+.setup h3 svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.setup .bar .el-input {
+  flex: 1 1 180px;
+}
+@container (max-width:550px) {
+  .setup .bar > * {
+    flex: 1 1 100% !important;
+  }
 }
 .setup p {
+  font-size: var(--text);
+  color: var(--body);
   margin: 0;
   line-height: 1.8;
   overflow-wrap: anywhere;

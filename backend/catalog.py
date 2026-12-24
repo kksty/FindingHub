@@ -139,7 +139,10 @@ def write(n, d, a=""):
 
 register("get_context", "先查本人 ID、时区、限制与默认项目 default_project_id")
 register("list_projects", "返回项目 ID 与角色")
-register("get_project", "读取成员和项目约定")
+register(
+    "get_project",
+    "读取成员和项目约定。active_members 是当前启用的成员账号，可用于选择转交对象",
+)
 write(
     "create_project",
     "按用户要求新建项目，默认 Asia/Shanghai，可指定 IANA 时区",
@@ -159,16 +162,19 @@ register(
     "include_archived?",
 )
 query_fields = "folder? keyword? full_text? all_terms? any_terms? exclude_terms? asset? linked_ip? linked_host? linked_company? port? created_by? discovered_by? assignee? unclaimed? mine? tags? report_status? start? end? include_archived? cursor? limit? sort? queue? source_ref? period?"
+inbox_help = "queue=incoming 查转交给我的未写项，queue=claimed 查本人全部未写项。handoff 含原负责人 previous_assignee、经办人 by、理由 reason 和时间 time。"
 query_help = "folder 按自定义路径筛选（含子目录），空字符串只查未分类，省略查全部。keyword 搜编号、标题、正文。full_text=true 扩展到标签、自定义字段、来源、原始贡献、附件路径。all_terms 全含、any_terms 至少一项、exclude_terms 排除，均为字符串数组。asset 支持精确 IP、CIDR、精确域名或 *.example.com，port 为端口数字。linked_ip、linked_host、linked_company 精确筛选明确关联的 IP、主机名、公司。返回 asset_ips、asset_hosts、asset_companies。多条件同时满足，asset、port 和组合词自动启用扩展搜索。"
 register(
     "search_all_findings",
-    query_help
+    inbox_help
+    + query_help
     + "跨全部授权项目，保留 project_id 和 project_name。按项目分组，组内按时间排序，使用 next_cursor 翻页。含归档项目，默认排除归档和已合并记录。",
     query_fields,
 )
 register(
     "search_findings",
-    query_help
+    inbox_help
+    + query_help
     + "直接领用查 queue=available，全员已领取未写查 writing，已交付查 delivered，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
     query_fields + " report_id?",
 )
@@ -320,7 +326,10 @@ register(
     "按需检查引用和已有附件，证据可选，无附件不算缺件。支持漏洞列表或报告快照",
     "finding_ids? report_id?",
 )
-register("get_statistics", "项目库存、贡献与交付数量")
+register(
+    "get_statistics",
+    "项目库存、贡献与交付数量。workload 按账号统计已领取未写数量，incoming 是转交给我的未写数量",
+)
 
 write(
     "batch_manage_findings",
@@ -359,15 +368,17 @@ def output_schema(name):
     if name == "get_context":
         fields = "user name admin default_project_id max_bytes timezone"
     if name == "get_statistics":
-        fields = "unique contributions notified delivered unscheduled available writing stale claimed review duplicate due retest overdue incomplete trend"
+        fields = "unique contributions notified delivered unscheduled available writing stale claimed incoming review duplicate due retest overdue incomplete trend workload"
     if name == "get_project" or name in [
         "update_project",
         "archive_project",
         "restore_project",
     ]:
         fields += " name archived timezone members convention"
+        if name == "get_project":
+            fields += " active_members"
     if name == "get_finding":
-        fields += " folder asset_ips asset_hosts asset_companies title content metadata tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history missing"
+        fields += " folder handoff asset_ips asset_hosts asset_companies title content metadata tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history missing"
     if name == "get_report":
         fields += " name owner purpose items history cancelled"
     if name.endswith("_finding") or name in [
@@ -394,17 +405,17 @@ def output_schema(name):
     def datatype(k):
         if (
             k
-            in "total version target_version max_bytes unique contributions notified delivered unscheduled available writing stale claimed review duplicate due retest overdue incomplete progress".split()
+            in "total version target_version max_bytes unique contributions notified delivered unscheduled available writing stale claimed incoming review duplicate due retest overdue incomplete progress".split()
         ):
             return "integer"
         if k in "admin cancelled deleted ready".split():
             return "boolean"
         if (
             k
-            in "asset_ips asset_hosts asset_companies items missing tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history history".split()
+            in "active_members asset_ips asset_hosts asset_companies items missing tags discoveries relations current_relations pending_duplicates attachments revisions retests reports report_history history".split()
         ):
             return "array"
-        if k in "metadata members trend filters".split():
+        if k in "metadata members trend filters handoff workload".split():
             return "object"
         return "string"
 

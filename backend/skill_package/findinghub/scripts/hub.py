@@ -187,13 +187,46 @@ def main(argv):
         "平台地址无效，请从平台重新下载 Skill",
     )
     if not argv or argv[0] == "help":
-        return "login | logout | status | tools | describe NAME | call NAME [JSON_FILE] | [--project ID] fetch EXPORT_ID FILE | download ATTACHMENT_ID FILE | upload FILE RELATIVE_PATH"
+        return "login | logout | status | tools | describe NAME | call NAME [JSON_FILE] | [--project ID] inbox [incoming|claimed] [CURSOR] | fetch EXPORT_ID FILE | download ATTACHMENT_ID FILE | upload FILE RELATIVE_PATH"
     project = {}
     if argv[0] == "--project":
         require(len(argv) >= 3, "请提供 Hub 项目 ID 和命令")
         project = {"project_id": argv[1]}
         argv = argv[2:]
     cmd, *args = argv
+    if cmd == "inbox":
+        queue = args[0] if args else "claimed"
+        require(
+            len(args) <= 2 and queue in ("claimed", "incoming"),
+            "请使用 inbox [incoming|claimed] [CURSOR]",
+        )
+        if not project:
+            pid = call("get_context", {}).get("default_project_id")
+            require(pid, "请显式传入 --project ID")
+            project = {"project_id": pid}
+        query = dict(**project, queue=queue, limit=100)
+        if len(args) == 2:
+            query["cursor"] = args[1]
+        result = call("search_findings", query)
+        keys = (
+            "id",
+            "number",
+            "title",
+            "version",
+            "folder",
+            "handoff",
+            "stale",
+            "missing_count",
+            "deadline",
+            "notified_at",
+        )
+        return dict(
+            **project,
+            queue=queue,
+            total=result["total"],
+            next_cursor=result.get("next_cursor"),
+            items=[{key: row.get(key) for key in keys} for row in result["items"]],
+        )
     if cmd == "login":
         return login()
     if cmd == "logout":

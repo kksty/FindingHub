@@ -214,6 +214,11 @@ def page_keys(db, pid, args):
     t = tables["findings"].c
     created = t.payload["created_at"].as_string()
     q = select(t.key).where(t.project_id == pid)
+    for field in ("created_by", "assignee"):
+        if field in args:
+            q = q.where(t.payload[field].as_string() == args[field])
+    if args.get("unclaimed"):
+        q = q.where(t.payload["assignee"].as_string().is_(None))
     if not args.get("include_archived"):
         q = q.where(
             t.payload["archived"].as_string().is_(None),
@@ -280,12 +285,16 @@ def load(
     files_only=False,
     keyword="",
     term="",
+    queue_owner=None,
     only_members=False,
     job_id=None,
     skip_jobs=False,
     report_list=False,
     report_id=None,
     detail_id=None,
+    edit_id=None,
+    task_ids=None,
+    attachment_ids=(),
     page_ids=None,
     skip=(),
     statistics=False,
@@ -296,6 +305,10 @@ def load(
     original = {}
     for name, t in tables.items():
         if name in skip:
+            continue
+        if task_ids is not None and name in ("attachments", "export_jobs"):
+            continue
+        if edit_id is not None and name in ("reports", "report_items", "export_jobs"):
             continue
         if report_list or report_id is not None:
             if name not in ("memberships", "reports", "report_items"):
@@ -316,7 +329,7 @@ def load(
         payload = t.c.payload
         if summary and db.dialect.name == "postgresql":
             fields = {
-                "findings": "id title number version assignee claimed_at created_at created_by tags folder asset_ips asset_hosts asset_companies archived merged_into deadline notified_at attachment_ids retest_pending missing",
+                "findings": "id title number version assignee claimed_at handoff created_at created_by tags folder asset_ips asset_hosts asset_companies archived merged_into deadline notified_at attachment_ids retest_pending missing",
                 "reports": "id name owner purpose round version cancelled"
                 if report_list
                 else "purpose cancelled",
@@ -328,7 +341,7 @@ def load(
             }
             if statistics:
                 fields["findings"] = (
-                    "id assignee claimed_at created_at tags archived merged_into deadline notified_at retest_pending missing"
+                    "id assignee claimed_at handoff created_at tags archived merged_into deadline notified_at retest_pending missing"
                 )
             if name in fields:
                 keys = fields[name].split()
@@ -349,6 +362,39 @@ def load(
         )
         if detail_id is not None:
             q = q.where(detail_filter(name, t.c, header["id"], detail_id, p))
+        if task_ids is not None:
+            if name == "findings":
+                q = q.where(t.c.key.in_(task_ids))
+            elif name in children:
+                q = q.where(t.c.parent.in_(task_ids))
+            elif name == "reports":
+                items = tables["report_items"].c
+                q = q.where(
+                    t.c.key.in_(
+                        select(items.parent).where(
+                            items.project_id == header["id"], items.key.in_(task_ids)
+                        )
+                    )
+                )
+            elif name == "report_items":
+                # Releasing a task can remove its plan entry. Retain every sibling
+                # so the plan is cancelled only when it is genuinely empty.
+                if not p["reports"]:
+                    continue
+                q = q.where(t.c.parent.in_(list(p["reports"])))
+        if edit_id is not None:
+            # Load complete child collections so sync preserves their positions.
+            if name == "findings":
+                q = q.where(t.c.key == edit_id)
+            elif name in children:
+                q = q.where(t.c.parent == edit_id)
+            elif name == "attachments":
+                ids = attachment_ids or p["findings"].get(edit_id, {}).get(
+                    "attachment_ids", []
+                )
+                if not ids:
+                    continue
+                q = q.where(t.c.key.in_(ids))
         if page_ids is not None:
             if name in ("findings", "report_items"):
                 q = q.where(t.c.key.in_(page_ids))
@@ -379,9 +425,12 @@ def load(
                         .label("current_version")
                     )
                 )
-        if matched is not None:
+        if queue_owner is not None and name == "findings":
+            q = q.where(t.c.payload["assignee"].as_string() == queue_owner)
+        if matched is not None or queue_owner is not None:
             if name == "findings":
-                q = q.where(t.c.key.in_(matched))
+                if matched is not None:
+                    q = q.where(t.c.key.in_(matched))
             elif name in children or name == "report_items":
                 if not p["findings"]:
                     continue
@@ -391,7 +440,7 @@ def load(
 
                     q = q.where(col == any_(list(p["findings"])))
                 else:
-                    q = q.where(col.in_(matched))
+                    q = q.where(col.in_(list(p["findings"])))
         if name == "export_jobs" and job_id is not None:
             q = q.where(t.c.key == job_id)
         for r in db.execute(q):

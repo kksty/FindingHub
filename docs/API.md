@@ -100,6 +100,12 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 
 ## 直接从库中领取
 
+管理员可以直接对未领取项调用 `assign_finding` 或批量 `action=assign`。用 `get_project.active_members` 获取启用的项目成员。直接分配时 `handoff.previous_assignee` 为空，接手人无需再次领取。
+
+`queue=incoming` 只返回当前用户接手且仍未写的转交项，是 `queue=claimed` 的子集。支持单项目、跨项目、组合筛选及分页。本人负责的搜索结果含 `handoff`，有交接时包含 `previous_assignee`、`by`、`reason`、`time`。再次转交会更新，归还会清空，编辑和恢复内容版本不改变归属。历史版本升级前没有该标记的记录仍可通过 claimed 查询。交接说明与修订记录对项目成员可见。
+
+`get_statistics.incoming` 为本人转交待办数。`workload` 按负责人账号返回项目内已领取未写数，未出现的成员为 0。归档和合并记录不计入。项目级 Skill 提供只读命令 `hub --project 项目ID inbox [claimed|incoming] [游标]`，默认 claimed，每页最多 100 条。
+
 `search_findings` 的 available、claimed、stale 队列均按当前常规写作状态计算。待领取包含无人领取的未写计划项。claimed 只列本人未写项。stale 指本次领取或转交后满 7 天仍未写，管理员可见全项目。领取时间为 claimed_at。已写条目保留领取人用于追溯。
 
 `batch_manage_findings` 每次最多 100 项，默认整体提交。claim 后用返回的新版本导出资料。release 归还并移出未写常规计划，回收他人时限管理员且每项须填 reason。assign 由领取人或管理员操作，填写项目成员 assignee 和 reason。归还或转入成品后若计划已空，则自动取消并保留历史。

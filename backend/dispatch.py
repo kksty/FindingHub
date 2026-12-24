@@ -139,6 +139,17 @@ def _execute(n, args, key, client):
                 page = None
                 skip = {"discoveries"} if n == "get_statistics" else set()
                 term = ""
+                personal_queue = False
+                task_ids = None
+                if n in ("claim_finding", "assign_finding", "release_finding"):
+                    task_ids = [a["finding_id"]]
+                elif n == "batch_manage_findings":
+                    check(0 < len(a["items"]) <= 100)
+                    task_ids = [
+                        item["finding_id"]
+                        for item in a["items"]
+                        if isinstance(item.get("finding_id"), str)
+                    ]
                 extended = n == "find_duplicates" or (
                     n == "search_findings" and any(a.get(k) for k in EXTENDED)
                 )
@@ -156,6 +167,9 @@ def _execute(n, args, key, client):
                         "project_id",
                         "keyword",
                         "folder",
+                        "created_by",
+                        "assignee",
+                        "unclaimed",
                         "sort",
                         "limit",
                         "cursor",
@@ -168,6 +182,7 @@ def _execute(n, args, key, client):
                         a.pop("keyword", None)
                     elif not discoveries and a.get("queue") != "duplicate":
                         term = a.pop("keyword", "")
+                        personal_queue = a.get("queue") in ("claimed", "incoming")
                 p = fetch(
                     s,
                     row,
@@ -175,9 +190,23 @@ def _execute(n, args, key, client):
                     statistics=n == "get_statistics",
                     page_ids=page[0] if page else None,
                     detail_id=a["finding_id"] if n == "get_finding" else None,
+                    edit_id=a["finding_id"]
+                    if n
+                    in (
+                        "update_finding",
+                        "add_discovery",
+                        "add_retest",
+                        "archive_finding",
+                        "restore_finding",
+                        "restore_revision",
+                    )
+                    else None,
+                    attachment_ids=a.get("attachment_ids"),
+                    task_ids=task_ids,
                     extended=extended,
                     keyword=n == "find_duplicates" or bool(a.get("keyword")),
                     term=term,
+                    queue_owner=user if personal_queue else None,
                     only_members=private_view
                     or n.endswith("_project")
                     or n
@@ -336,6 +365,14 @@ def _execute(n, args, key, client):
                     "timezone",
                     "convention",
                 )
+                if n == "get_project":
+                    out["active_members"] = list(
+                        s.scalars(
+                            select(User.id)
+                            .where(User.id.in_(p["members"]), User.disabled.is_(False))
+                            .order_by(User.id)
+                        )
+                    )
             elif private_view:
                 out = manage(s, n, user, a)
             elif n == "list_folders":

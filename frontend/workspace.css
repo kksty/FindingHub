@@ -19,7 +19,7 @@
   --success-bg: #eaf6ed;
   --danger: #b72d39;
   --danger-bg: #fff0f0;
-  --radius: 6px;
+  --radius: 8px;
   --small-radius: 4px;
   --xs: 4px;
   --sm: 8px;
@@ -29,8 +29,13 @@
   --caption: 12px;
   --label: 13px;
   --text: 14px;
-  --heading: 16px;
-  --display: 24px;
+  --heading: 17px;
+  --display: 26px;
+  --sans:
+    "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --mono:
+    "Cascadia Mono", Consolas, "SFMono-Regular", "Microsoft YaHei UI", monospace;
   --speed: 150ms;
   --el-transition-duration: var(--speed);
   --el-transition-duration-fast: var(--speed);
@@ -57,13 +62,11 @@
   --el-text-color-regular: var(--body);
   --el-text-color-secondary: var(--muted);
   --el-text-color-placeholder: #61718a;
-  --el-font-size-base: var(--label);
+  --el-font-size-base: var(--text);
+  --el-font-family: var(--sans);
+  --el-color-info: var(--muted);
   --el-fill-color-light: var(--subtle);
-  font:
-    var(--text)/1.55 "Segoe UI",
-    "PingFang SC",
-    "Microsoft YaHei",
-    sans-serif;
+  font: var(--text)/1.6 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: var(--canvas);
@@ -99,11 +102,15 @@ p {
 h1,
 h2 {
   font-size: var(--display);
-  letter-spacing: -0.02em;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   margin-bottom: var(--xs);
 }
 h3 {
   font-size: var(--heading);
+  line-height: 1.45;
+  font-weight: 650;
   margin-right: auto;
 }
 small,
@@ -114,13 +121,39 @@ p {
 svg {
   flex-shrink: 0;
 }
+.lucide {
+  stroke-width: 1.8;
+}
+button .lucide,
+.el-input .lucide {
+  pointer-events: none;
+}
+.el-icon .lucide {
+  width: 1em;
+  height: 1em;
+}
+.el-button > span > .lucide {
+  width: 16px;
+  height: 16px;
+}
+pre,
+code {
+  font: var(--label)/1.7 var(--mono);
+}
+main > header small {
+  font-size: var(--text);
+}
+main > header > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .brand {
   display: flex;
   align-items: center;
   gap: var(--md);
   font-size: 21px;
   font-weight: 720;
-  letter-spacing: -0.8px;
+  letter-spacing: -0.5px;
 }
 .brand i,
 .overview section i,
@@ -237,6 +270,7 @@ nav button {
   gap: var(--md);
   color: var(--body);
   font-weight: 500;
+  font-size: 15px;
 }
 aside button:hover {
   color: var(--accent);
@@ -345,6 +379,7 @@ article {
   border-radius: var(--radius);
   padding: 20px var(--xl);
   min-width: 0;
+  box-shadow: 0 2px 4px rgb(25 55 93 / 3%);
 }
 .line {
   margin-bottom: var(--lg);
@@ -365,7 +400,7 @@ article {
   gap: var(--md);
   border-radius: var(--radius);
   color: var(--muted);
-  font-size: var(--caption);
+  font-size: var(--label);
   background: var(--subtle);
   border: 1px solid transparent;
 }
@@ -374,11 +409,53 @@ article {
   background: var(--soft);
 }
 .overview section i {
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted);
-  width: 28px;
-  height: 36px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--accent);
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.overview [data-queue="due"] i,
+.overview [data-queue="available"] i {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.overview [data-queue="review"] i,
+.overview [data-queue="retest"] i {
+  background: #eeeafe;
+  color: #6544b9;
+}
+.overview h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sm);
+}
+.overview h3 svg {
+  color: var(--accent);
+}
+@media (max-width: 540px) {
+  .overview section button {
+    font-size: var(--caption);
+    gap: 6px;
+  }
+  .overview section i {
+    width: 26px;
+    height: 28px;
+  }
+  .overview section i svg {
+    width: 16px;
+  }
+  .search-tools > .el-button {
+    flex: auto;
+    padding-inline: 8px;
+  }
+  .search-tools > .el-button .el-icon {
+    display: none;
+  }
+  .search-tools > .el-button .el-icon + span {
+    margin: 0;
+  }
 }
 strong {
   display: block;
@@ -472,9 +549,6 @@ strong {
   margin-right: auto;
   overflow-wrap: anywhere;
 }
-.team .bar {
-  margin: 20px 0;
-}
 .stack {
   display: grid;
   gap: var(--lg);
@@ -485,6 +559,7 @@ strong {
   padding: var(--xl);
 }
 .el-dialog__body > .el-input,
+.finding-editor > .el-input,
 .el-textarea {
   margin-bottom: var(--md);
 }
@@ -1006,6 +1081,23 @@ main > header .el-button span {
 .duplicate-help small {
   margin-right: var(--md);
 }
+.platform-layout .return-project {
+  justify-content: flex-start;
+  font-size: var(--text);
+  padding: var(--sm) var(--md);
+}
+.platform-layout aside > small {
+  border-top: 1px solid var(--line);
+  padding: var(--xl) var(--md) 0;
+  margin-top: var(--xs);
+}
+.platform-layout main {
+  --gutter: clamp(24px, 4vw, 76px);
+}
+.platform-layout main > :is(header, .team) {
+  max-width: 1120px;
+  margin-inline: auto;
+}
 @media (max-width: 780px) {
   aside .platform-nav {
     grid-template-columns: 1fr;
@@ -1013,14 +1105,19 @@ main > header .el-button span {
     border: 0;
     grid-column: 3;
   }
-  .return-project + .platform-nav {
+  .platform-layout main {
+    --gutter: var(--md);
+  }
+  .platform-layout .settings-nav {
     grid-column: 1/-1;
+    grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
   }
-  .return-project + .platform-nav button {
-    flex-direction: row;
-    justify-content: center;
+  .platform-layout .return-project {
+    padding: 0 var(--xs);
   }
-
+  .platform-layout .top {
+    height: 42px;
+  }
   .return-project {
     grid-column: 1/-1;
   }
@@ -1309,6 +1406,33 @@ button:not(.el-button):not(:disabled):active {
 .asset-fields .el-select {
   min-width: 0;
 }
+.handoff-note {
+  background: var(--soft);
+  border-left: 3px solid var(--accent);
+  padding: var(--md);
+  margin: var(--md) 0;
+  overflow-wrap: anywhere;
+}
+.handoff-note small {
+  margin-left: var(--sm);
+}
+.handoff-note p {
+  margin: var(--xs) 0 0;
+  white-space: pre-wrap;
+}
+.existing-files {
+  max-height: 16rem;
+  overflow: auto;
+  margin: var(--lg) 0;
+}
+.existing-files > small {
+  display: block;
+  margin-top: var(--xs);
+}
+.existing-files .truncate {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
 .asset-editor {
   padding: var(--md) 0;
 }
@@ -1342,7 +1466,8 @@ button:not(.el-button):not(:disabled):active {
 }
 .detail-meta small {
   margin-left: auto;
-  font-family: Consolas, monospace;
+  font-family: var(--mono);
+  max-width: 44%;
   font-size: var(--caption);
 }
 .finding-detail .el-drawer__header {
@@ -1351,11 +1476,14 @@ button:not(.el-button):not(:disabled):active {
   align-items: start;
 }
 .finding-detail .el-drawer__title {
+  font-size: 20px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .finding-detail .detail-actions {
   gap: var(--sm);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--lg);
 }
 .finding-detail .body-label {
   margin: 0 0 var(--sm);

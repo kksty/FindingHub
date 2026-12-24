@@ -5,11 +5,25 @@ import SkillSetup from "./SkillSetup.vue";
 import McpSetup from "./McpSetup.vue";
 import BackupSettings from "./BackupSettings.vue";
 import { ElMessage } from "element-plus";
-import { UserPlus, KeyRound, ShieldCheck, UsersRound } from "@lucide/vue";
-const prompt = window.prompt.bind(window);
+import {
+  UserPlus,
+  KeyRound,
+  ShieldCheck,
+  UsersRound,
+  Globe2,
+  Package,
+  Cable,
+  Archive,
+  RotateCcw,
+  FileSliders,
+  Search,
+  CircleUserRound,
+  TriangleAlert,
+} from "@lucide/vue";
 const props = defineProps<{
   me: any;
   platform: boolean;
+  platformTab: string;
   project: any;
   users: any[];
 
@@ -20,15 +34,25 @@ const props = defineProps<{
 }>();
 const plainHttp = location.protocol === "http:" && !window.isSecureContext;
 const mode = ref("skill");
-const platformTab = defineModel<string>("platformTab", { required: true });
 const projectTab = ref("members");
-const tab = computed({
-  get: () => (props.platform ? platformTab.value : projectTab.value),
-  set: (value) => {
-    if (props.platform) platformTab.value = value;
-    else projectTab.value = value;
-  },
-});
+const query = ref("");
+const accounts = computed(() =>
+  props.users.filter((u) =>
+    [u.id, u.name].some((v) =>
+      v.toLowerCase().includes(query.value.trim().toLowerCase()),
+    ),
+  ),
+);
+const convention = ref("");
+watch(
+  () => props.project.convention,
+  (value) => (convention.value = value || ""),
+  { immediate: true },
+);
+async function saveConvention() {
+  await props.settings("update_project", { convention: convention.value });
+  ElMessage.success("字段约定已更新");
+}
 const zone = ref(props.project.timezone);
 watch(
   () => props.project.timezone,
@@ -94,42 +118,35 @@ function toggle(u: any) {
 }
 </script>
 <template>
-  <article class="team">
-    <el-tabs v-model="tab">
-      <el-tab-pane v-if="platform" name="agent" label="Agent 接入">
-        <template v-if="tab === 'agent'">
-          <div class="bar">
-            <el-button
-              :type="mode === 'skill' ? 'primary' : 'default'"
-              @click="mode = 'skill'"
-              >项目级 Skill（推荐）</el-button
-            >
-            <el-button
-              :type="mode === 'mcp' ? 'primary' : 'default'"
-              @click="mode = 'mcp'"
-              >MCP 配置</el-button
-            >
-          </div>
-          <p v-if="plainHttp" class="transport-note">
-            当前使用
-            HTTP，账号和资料会以未加密方式传输。请在可信网络中使用，建议启用
-            HTTPS。
-          </p>
-          <SkillSetup v-if="mode === 'skill'" :me="me" :control="control" />
-          <McpSetup v-else :me="me" />
-        </template>
-      </el-tab-pane>
-
-      <el-tab-pane
-        v-if="!platform && project.id"
-        name="members"
-        label="项目成员"
-      >
-        <div class="bar">
-          <UsersRound />
+  <article
+    class="team"
+    :id="platform ? 'settings-panel' : undefined"
+    :role="platform ? 'tabpanel' : undefined"
+    :aria-labelledby="platform ? 'setting-' + platformTab : undefined"
+  >
+    <template v-if="platform && platformTab === 'agent'">
+      <div class="connection-mode" role="group" aria-label="接入方式">
+        <button :aria-pressed="mode === 'skill'" @click="mode = 'skill'">
+          <Package :size="16" />项目级 Skill <small>推荐</small>
+        </button>
+        <button :aria-pressed="mode === 'mcp'" @click="mode = 'mcp'">
+          <Cable :size="16" />MCP 配置
+        </button>
+      </div>
+      <p v-if="plainHttp" class="transport-note">
+        <TriangleAlert :size="16" />当前使用
+        HTTP，账号和资料会以未加密方式传输。请在可信网络中使用，建议启用 HTTPS。
+      </p>
+      <SkillSetup v-if="mode === 'skill'" :me="me" :control="control" />
+      <McpSetup v-else :me="me" />
+    </template>
+    <el-tabs v-if="!platform && project.id" v-model="projectTab">
+      <el-tab-pane name="members">
+        <template #label><UsersRound :size="17" />项目成员</template>
+        <div class="bar settings-title">
           <h3>
-            {{ project.name }} ·
-            {{ Object.keys(project.members).length }} 位成员
+            {{ project.name }}
+            <small>{{ Object.keys(project.members).length }} 位成员</small>
           </h3>
           <template v-if="lead">
             <el-select
@@ -145,40 +162,45 @@ function toggle(u: any) {
                 :value="u.id"
                 :label="u.name"
             /></el-select>
-            <el-button type="primary" @click="grant(member, 'member')"
+            <el-button
+              type="primary"
+              :icon="UserPlus"
+              :disabled="!member"
+              @click="grant(member, 'member')"
               >添加成员</el-button
             ></template
           >
         </div>
-        <div v-for="(_, user) in project.members" class="person">
-          <span class="avatar">{{ String(user)[0].toUpperCase() }}</span><b
-            >{{ user }} {{ user === me.user ? "（我）" : "" }}</b
-          ><template v-if="lead && user !== me.user && user !== 'admin'"
-            ><el-button
-              link
-              type="danger"
-              @click="grant(String(user), 'remove')"
-              >移除</el-button
-            ></template
-          ><span v-else>{{ user === "admin" ? "管理员" : "成员" }}</span>
+        <div class="people-head members">
+          <span>成员账号</span><span>项目角色</span
+          ><span>{{ lead ? "操作" : "" }}</span>
         </div>
-        <div v-if="lead" class="bar">
-          <el-button
-            @click="
-              settings('update_project', {
-                convention: prompt('字段约定', project.convention || ''),
-              })
-            "
-            >字段约定</el-button
-          ><el-button
-            @click="
-              settings(project.archived ? 'restore_project' : 'archive_project')
-            "
-            >{{ project.archived ? "恢复" : "归档项目" }}</el-button
-          >
+        <div
+          v-for="(_, user) in project.members"
+          :key="user"
+          class="person members"
+        >
+          <div class="identity">
+            <span class="avatar">{{ String(user)[0].toUpperCase() }}</span><b>{{
+              user
+            }}</b
+            ><small v-if="user === me.user">我</small>
+          </div>
+          <span>{{ user === "admin" ? "管理员" : "成员" }}</span>
+          <div class="row-actions" v-if="lead">
+            <template v-if="user !== me.user && user !== 'admin'"
+              ><el-button
+                link
+                type="danger"
+                @click="grant(String(user), 'remove')"
+                >移除</el-button
+              ></template
+            ><small v-else>—</small>
+          </div>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!platform && project.id" name="zone" label="项目时区">
+      <el-tab-pane name="zone">
+        <template #label><Globe2 :size="17" />项目时区</template>
         <h3>项目时区</h3>
         <p>
           “今天、本周、本月”和每日趋势按此时区计算。修改时区不会改变原始登记时间。
@@ -198,25 +220,85 @@ function toggle(u: any) {
           >
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="platform && me.admin" label="用户管理" name="accounts">
-        <div class="bar">
-          <ShieldCheck />
-          <h3>平台账号</h3>
-          <el-button type="primary" @click="passwordDialog('create_user')"
-            ><UserPlus :size="16" />　新建用户</el-button
+      <el-tab-pane name="general">
+        <template #label><FileSliders :size="17" />项目管理</template>
+        <h3>字段约定</h3>
+        <p>为团队和 Agent 说明本项目的字段命名与填写规则。</p>
+        <el-input
+          v-model="convention"
+          class="convention"
+          type="textarea"
+          aria-label="字段约定"
+          :rows="5"
+          :readonly="!lead || !!project.archived"
+          placeholder="尚未设置字段约定"
+        />
+        <el-button
+          v-if="lead && !project.archived"
+          type="primary"
+          :disabled="convention === (project.convention || '')"
+          @click="saveConvention"
+          >保存约定</el-button
+        >
+        <div v-if="lead" class="project-state">
+          <div>
+            <h3>项目状态</h3>
+            <p>
+              {{
+                project.archived
+                  ? "已归档，恢复后可继续协作。"
+                  : "归档后保留已有资料，项目进入只读状态。"
+              }}
+            </p>
+          </div>
+          <el-button
+            :icon="project.archived ? RotateCcw : Archive"
+            :type="project.archived ? 'primary' : 'danger'"
+            plain
+            @click="
+              settings(project.archived ? 'restore_project' : 'archive_project')
+            "
+            >{{ project.archived ? "恢复" : "归档项目" }}</el-button
           >
         </div>
-        <div v-for="u in users" class="person">
+      </el-tab-pane>
+    </el-tabs>
+    <template v-if="platform && me.admin && platformTab === 'accounts'">
+      <div class="bar settings-title">
+        <h3>
+          平台账号 <small>{{ accounts.length }} / {{ users.length }}</small>
+        </h3>
+        <el-input
+          v-model="query"
+          clearable
+          :prefix-icon="Search"
+          placeholder="搜索账号或名称"
+        />
+        <el-button type="primary" @click="passwordDialog('create_user')"
+          ><UserPlus :size="16" />新建用户</el-button
+        >
+      </div>
+      <div class="people-head accounts">
+        <span>账号</span><span>平台角色</span><span>状态</span><span>操作</span>
+      </div>
+      <el-empty v-if="!accounts.length" description="没有匹配的账号" />
+      <div v-for="u in accounts" :key="u.id" class="person accounts">
+        <div class="identity">
           <span class="avatar">{{ u.name[0].toUpperCase() }}</span><b>{{
             u.name
           }}</b
-          ><span>{{ u.admin ? "管理员" : u.disabled ? "已停用" : "正常" }}</span
-          ><el-button
+          ><small v-if="u.id === me.user">我</small>
+        </div>
+        <span>{{ u.admin ? "管理员" : "成员" }}</span>
+        <span class="account-status" :class="{ off: u.disabled }">{{
+          u.disabled ? "已停用" : "正常"
+        }}</span>
+        <div class="row-actions">
+          <el-button
             v-if="me.user === 'admin' && u.id !== 'admin'"
             link
             @click="changeAdmin(u)"
-            >{{ u.admin ? "撤销管理员" : "设为管理员" }}</el-button
-          ><template
+            >{{ u.admin ? "撤销管理员" : "设为管理员" }}</el-button><template
             v-if="
               u.id !== 'admin' &&
               u.id !== me.user &&
@@ -224,31 +306,44 @@ function toggle(u: any) {
             "
             ><el-button link @click="passwordDialog('reset_password', u.id)"
               >重置密码</el-button
-            ><el-button link @click="toggle(u)">{{
-              u.disabled ? "启用" : "停用"
-            }}</el-button></template
-          >
+            ><el-button
+              link
+              :type="u.disabled ? 'primary' : 'danger'"
+              @click="toggle(u)"
+              >{{ u.disabled ? "启用" : "停用" }}</el-button
+            ></template
+          ><small v-if="u.id === 'admin' || u.id === me.user">—</small>
         </div>
-      </el-tab-pane>
-      <el-tab-pane v-if="platform && me.admin" name="backup" label="自动备份"
-        ><BackupSettings v-if="tab === 'backup'" :api="api"
-      /></el-tab-pane>
-      <el-tab-pane v-if="platform" name="access" label="我的账号">
-        <div class="bar">
-          <KeyRound />
-          <h3>{{ me.name }} · 访问凭证</h3>
-          <el-button
-            v-if="me.user !== 'admin'"
-            @click="passwordDialog('change_password', me.user)"
-            >修改密码</el-button
-          >
+      </div>
+    </template>
+    <BackupSettings
+      v-if="platform && me.admin && platformTab === 'backup'"
+      :api="api"
+    />
+    <template v-if="platform && platformTab === 'access'">
+      <div class="identity profile">
+        <span class="avatar">{{ me.name[0].toUpperCase() }}</span>
+        <div>
+          <h3>{{ me.name }}</h3>
+          <small>{{ me.admin ? "平台管理员" : "团队成员" }}</small>
         </div>
-        <p>
-          管理员密码通过服务器 .env 配置。单文件上限
-          {{ me.max_bytes / 1000000 }} MB。
-        </p>
-      </el-tab-pane>
-    </el-tabs>
+      </div>
+      <div class="profile-row">
+        <CircleUserRound />登录账号<b>{{ me.user }}</b>
+      </div>
+      <div class="profile-row">
+        <ShieldCheck />单文件上限<b>{{ me.max_bytes / 1000000 }} MB</b>
+      </div>
+      <div class="profile-row">
+        <KeyRound />登录密码
+        <el-button
+          v-if="me.user !== 'admin'"
+          @click="passwordDialog('change_password', me.user)"
+          >修改密码</el-button
+        >
+        <small v-else>通过服务器 .env 配置</small>
+      </div>
+    </template>
   </article>
   <el-dialog
     :model-value="!!form"
@@ -285,10 +380,247 @@ function toggle(u: any) {
 </template>
 
 <style scoped>
+.team {
+  container-type: inline-size;
+  padding: clamp(16px, 2vw, 28px);
+}
+.team :deep(.el-tabs__item) {
+  gap: var(--sm);
+  font-size: 15px;
+  height: 46px;
+}
+.team :deep(.el-tabs__header) {
+  margin: 0 0 var(--xl);
+}
+.team :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+}
+.team :deep(.el-tab-pane > p) {
+  margin: var(--sm) 0 var(--lg);
+  font-size: var(--text);
+}
+.team :deep(.el-button:not(.is-link)) {
+  min-height: 36px;
+}
+.team :deep(.el-input__wrapper),
+.team :deep(.el-select__wrapper) {
+  min-height: 36px;
+}
+.team :deep(.el-button.is-link) {
+  font-size: var(--label);
+}
+.connection-mode {
+  display: inline-flex;
+  max-width: 100%;
+  gap: var(--xs);
+  padding: var(--xs);
+  border-radius: 10px;
+  background: #edf1f7;
+  margin-bottom: var(--xl);
+}
+.connection-mode button {
+  padding: 7px 16px;
+  border-radius: 7px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.connection-mode button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #18243724;
+  color: var(--accent);
+}
+.connection-mode small,
+.identity small,
+.settings-title small {
+  background: var(--tint);
+  color: var(--accent);
+  font-size: var(--caption);
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.settings-title.bar {
+  margin: 0 0 20px;
+}
+.settings-title h3 {
+  overflow-wrap: anywhere;
+}
+.settings-title .el-select,
+.settings-title .el-input {
+  width: 228px;
+}
+.people-head,
+.team .person {
+  display: grid;
+  padding: 14px var(--lg);
+  gap: var(--md);
+  align-items: center;
+}
+.accounts {
+  grid-template-columns: minmax(135px, 1fr) 16% 14% minmax(235px, 30%);
+}
+.members {
+  grid-template-columns: minmax(0, 1fr) 25% 18%;
+}
+.people-head {
+  background: var(--subtle);
+  color: var(--muted);
+  border-radius: var(--radius);
+  font-size: var(--label);
+  font-weight: 600;
+  padding-block: 10px;
+}
+.people-head span:last-child {
+  text-align: right;
+}
+.team .person:last-child {
+  border-bottom: none;
+}
+.team .person:hover {
+  background: var(--subtle);
+}
+.identity,
+.row-actions,
+.profile-row,
+.project-state {
+  display: flex;
+  gap: var(--md);
+  align-items: center;
+  min-width: 0;
+}
+.identity b {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.row-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.account-status {
+  font-size: var(--label);
+  color: var(--success);
+}
+.account-status.off {
+  color: var(--muted);
+}
+.account-status::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 7px;
+  vertical-align: 2px;
+}
+.project-state {
+  border-top: 1px solid var(--line);
+  margin-top: 28px;
+  padding-top: var(--xl);
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.project-state p {
+  margin-top: var(--xs);
+}
+.convention {
+  display: block;
+  max-width: 720px;
+}
+.profile {
+  padding-bottom: var(--lg);
+  overflow-wrap: anywhere;
+}
+.profile .avatar {
+  width: 48px;
+  height: 48px;
+  font-size: 21px;
+}
+.profile-row {
+  max-width: 720px;
+  border-top: 1px solid var(--line);
+  padding: var(--lg) 0;
+}
+.profile-row > :last-child {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+  max-width: 57%;
+}
+.profile-row svg {
+  width: 18px;
+  color: var(--muted);
+}
+@container (max-width:670px) {
+  .people-head {
+    display: none;
+  }
+  .settings-title h3 {
+    flex-basis: 100%;
+  }
+  .settings-title .el-select,
+  .settings-title .el-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .team .person {
+    padding: var(--md) 0;
+    gap: var(--sm);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    font-size: var(--label);
+  }
+  .accounts .row-actions {
+    grid-column: 1/-1;
+    justify-content: flex-start;
+    margin-left: 40px;
+  }
+  .accounts .row-actions:not(:has(button)) {
+    display: none;
+  }
+  .members .row-actions small {
+    display: none;
+  }
+  .members .row-actions {
+    min-width: 34px;
+  }
+  .row-actions :deep(.el-button) {
+    min-height: 32px;
+  }
+  .identity {
+    gap: var(--sm);
+  }
+  .connection-mode button {
+    padding: 7px 9px;
+    font-size: var(--label);
+    gap: var(--xs);
+  }
+  .team :deep(.el-tabs__item) {
+    font-size: var(--label);
+    padding-inline: 10px;
+    gap: 4px;
+  }
+}
+@container (max-width:330px) {
+  .connection-mode button svg,
+  .team :deep(.el-tabs__item svg) {
+    display: none;
+  }
+  .connection-mode button {
+    padding: 7px;
+  }
+}
 .transport-note {
+  display: flex;
+  gap: var(--sm);
+  align-items: baseline;
+  padding: var(--md);
+  background: var(--warn-bg);
+  border-radius: var(--radius);
   font-size: var(--label);
   color: var(--warn);
   line-height: 1.6;
-  margin: 0 0 var(--sm);
+  margin: 0 0 var(--lg);
 }
 </style>
