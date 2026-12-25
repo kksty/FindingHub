@@ -1419,9 +1419,6 @@ button:not(.el-button):not(:disabled):active {
   .el-select {
     min-width: 0;
   }
-  .bar .el-date-editor {
-    max-width: 100%;
-  }
   .search-tools > .el-select {
     flex: 1 1 128px;
   }

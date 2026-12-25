@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import AssetLinks from "./AssetLinks.vue";
+import { projectTime } from "./projectTime";
 import { computed } from "vue";
 import { Paperclip, Inbox, Folder } from "@lucide/vue";
 const props = defineProps<{
   rows: any[];
+  timezone: string;
   writable: boolean;
   reportMode: boolean;
   states: Record<string, string>;
@@ -75,6 +77,12 @@ function status(row: any) {
         >
           <Folder :size="13" /><span class="truncate">{{ row.folder }}</span>
         </button>
+        <small
+          v-if="row.note"
+          class="transfer-summary truncate"
+          :title="row.note"
+          >备注 · {{ row.note }}</small
+        >
         <AssetLinks
           :row="row"
           compact
@@ -103,10 +111,7 @@ function status(row: any) {
         <span
           v-else
           :title="
-            [
-              row.assignee,
-              row.claimed_at ? new Date(row.claimed_at).toLocaleString() : '',
-            ]
+            [row.assignee, projectTime(row.claimed_at, timezone)]
               .filter(Boolean)
               .join(' · ')
           "
@@ -118,7 +123,11 @@ function status(row: any) {
         ><Paperclip :size="14" />{{ row.attachment_count }}
         <em v-if="row.missing_count">缺 {{ row.missing_count }}</em></span
       >
-      <time>{{ row.created_at.slice(0, 10) }}</time>
+      <time
+        :datetime="row.created_at"
+        :title="projectTime(row.created_at, timezone) + ' · ' + timezone"
+        >{{ projectTime(row.created_at, timezone, true) }}</time
+      >
     </div>
   </div>
   <div v-else class="no-results">

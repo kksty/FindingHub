@@ -9,7 +9,8 @@ import {
   Clock3,
 } from "@lucide/vue";
 import AssetLinks from "./AssetLinks.vue";
-import { ref, computed, watch, shallowRef } from "vue";
+import { ref, watch, shallowRef } from "vue";
+import { projectTime } from "./projectTime";
 const props = defineProps<{
   finding: any;
   loadActivity: (id: string) => Promise<any[]>;
@@ -23,6 +24,8 @@ const selected = ref(props.finding.version);
 const source = ref<any>();
 const actions: Record<string, string> = {
   create_finding: "登记漏洞",
+  set_finding_note: "修改备注",
+  batch_set_finding_notes: "批量修改备注",
   update_finding: "编辑资料",
   restore_revision: "恢复修订",
   claim_finding: "领取",
@@ -71,17 +74,8 @@ watch(
     if (show) void timeline();
   },
 );
-const dateFormat = computed(
-  () =>
-    new Intl.DateTimeFormat("zh-CN", {
-      dateStyle: "short",
-      timeStyle: "medium",
-      hour12: false,
-      timeZone: props.timezone,
-    }),
-);
 function stamp(value: string) {
-  return value ? dateFormat.value.format(new Date(value)) : "";
+  return projectTime(value, props.timezone);
 }
 </script>
 <template>

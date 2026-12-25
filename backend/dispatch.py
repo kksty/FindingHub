@@ -141,9 +141,14 @@ def _execute(n, args, key, client):
                 term = ""
                 personal_queue = False
                 task_ids = None
-                if n in ("claim_finding", "assign_finding", "release_finding"):
+                if n in (
+                    "set_finding_note",
+                    "claim_finding",
+                    "assign_finding",
+                    "release_finding",
+                ):
                     task_ids = [a["finding_id"]]
-                elif n == "batch_manage_findings":
+                elif n in ("batch_manage_findings", "batch_set_finding_notes"):
                     check(0 < len(a["items"]) <= 100)
                     task_ids = [
                         item["finding_id"]

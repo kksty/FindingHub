@@ -2,7 +2,8 @@
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import "element-plus/es/components/table/style/css";
 import { ElTable, ElTableColumn, ElMessage } from "element-plus";
-const props = defineProps<{ mode: string; api: Function }>();
+import { projectTime } from "./projectTime";
+const props = defineProps<{ mode: string; api: Function; timezone: string }>();
 defineEmits(["close"]);
 const raw = ref(""),
   source = ref(""),
@@ -147,11 +148,11 @@ const labels: any = {
           placeholder="操作名"
         /><el-button @click="run(list)">查询</el-button>
       </div>
-      <p>最近 100 次操作 · 客户端名称由请求方提供</p>
+      <p>最近 100 次操作 · {{ timezone }} · 客户端名称由请求方提供</p>
       <el-table :data="tasks"
         ><el-table-column label="时间" width="165"
           ><template #default="{ row }">{{
-            new Date(row.time).toLocaleString()
+            projectTime(row.time, timezone)
           }}</template></el-table-column
         ><el-table-column prop="user" label="账号" /><el-table-column
           prop="client"
@@ -242,7 +243,7 @@ const labels: any = {
       <h3>导入任务</h3>
       <div v-for="t in tasks" class="job">
         <b>{{ t.source }}</b> · {{ t.user }} · {{ t.client }} ·
-        {{ new Date(t.updated).toLocaleString() }}
+        {{ projectTime(t.updated, timezone) }}
         <el-progress :percentage="t.progress" />
         {{ labels[t.status] }} · 成功 {{ t.done }} / {{ t.total }} · 失败
         {{ t.failed }}

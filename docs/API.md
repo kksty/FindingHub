@@ -16,6 +16,8 @@
 |search_all_findings|/api/v1/findings/search_all_findings|跨全部可访问项目只读查询。无需 project_id，不接受 report_id。按项目分组，组内按登记时间排序。每条含 project_id、project_name、project_archived 和 timezone。|
 |search_findings|/api/v1/findings/search_findings|直接领用查 queue=available，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录。只读。仅限授权范围|
 |find_duplicates|/api/v1/findings/find_duplicates|查询同项目未关联的候选，按正文、来源、标题、共同标签、资产、接口、参数、漏洞类型和根因提供依据，默认20最多100。仅提示，需核对后再关联。只读。仅限授权范围|
+|set_finding_note|/api/v1/findings/set_finding_note|提交 finding_id、expected_version、expected_note_version 和完整 note，空字符串清空。备注冲突返回 409 note_conflict。|
+|batch_set_finding_notes|/api/v1/findings/batch_set_finding_notes|items 每项同单条备注，最多 100 条。支持 dry_run，任一冲突整批回滚。|
 |get_finding|/api/v1/findings/get_finding|详情与历史。只读。仅限授权范围|
 |list_discoveries|/api/v1/findings/list_discoveries|原始贡献。只读。仅限授权范围|
 |list_attachments|/api/v1/findings/list_attachments|附件清单。只读。仅限授权范围|
@@ -89,6 +91,10 @@ POST /api/v1/login 接收 username 和 password，返回 12 小时 Web 会话。
 | port | 1–65535 整数，匹配已记录的显式端口 |
 
 组合词、资产或端口条件自动启用扩展全文。匹配单位为整条记录，多资产记录的主机与端口须回看原文确认对应关系。create_project 支持可选 IANA timezone，默认 Asia/Shanghai。update_project 修改已有项目时区须管理员权限和 expected_version。
+
+项目共享备注最多 2000 字符。create_finding 可传 note。搜索和详情返回 note、note_at、note_by、note_version，未填写时版本为 0。只改备注不改变 version、报告状态或领取资格。追加备注须先读取当前值，再提交拼接后的完整内容。
+
+日期时间以带偏移量的 ISO 8601 传输。按 get_project.timezone 解释项目内的日期和月份，使用 start、end 时先将当地起止时间转换为带偏移量的时间。
 
 合并和关联时传入 expected_target_version 锁定对照记录版本，冲突后重新预览两条记录。save_view 新建时传 name 和 filters，覆盖时同时传 view_id 和 expected_version。filters 使用 search_findings 的条件，排除 project_id、limit 和 cursor。period 与 start、end 互斥，本周从项目当地周一开始。每个账号只能访问本项目内自己的视图。
 

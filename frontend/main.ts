@@ -1,4 +1,4 @@
-import { createApp, defineAsyncComponent } from "vue";
+import { createApp } from "vue";
 import {
   ElAlert,
   ElButton,
@@ -67,14 +67,5 @@ for (const component of [
 ])
   app.use(component);
 app.use(ElLoading);
-app.component(
-  "ElDatePicker",
-  defineAsyncComponent(() =>
-    Promise.all([
-      import("element-plus/es/components/date-picker/index"),
-      import("element-plus/es/components/date-picker/style/css"),
-    ]).then(([x]) => x.ElDatePicker),
-  ),
-);
 app.config.errorHandler = (e: any) => ElMessage.error(e.message || "操作失败");
 app.mount("#app");

@@ -14,6 +14,7 @@ const status = ref<any>(),
   busy = ref(false),
   failure = ref("");
 let timer: number;
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const stamp = (t: number) => new Date(t * 1000).toLocaleString();
 async function refresh() {
   try {
@@ -56,6 +57,7 @@ async function save(manual = false) {
   <div class="stack" v-if="form">
     <section class="scope">
       <h3><DatabaseBackup />全平台备份</h3>
+      <small>备份时间按本机时区 {{ localZone }} 显示</small>
       <p>
         所有项目（含已归档项目）共用一份计划。每次保存平台数据库和附件，包括账号、权限、漏洞、报告和操作记录。
       </p>

@@ -278,6 +278,42 @@ def test_merge(hub):
     assert api("get_statistics")["unique"] == before["unique"]
 
 
+def test_shared_notes(hub):
+    _, users, keys, _, pid, api = hub
+    first = api("create_finding", content="note fixture one")
+    second = api("create_finding", content="note fixture two", note="已有")
+    item = dict(
+        finding_id=first["id"],
+        expected_version=1,
+        expected_note_version=0,
+        note=" 本月暂缓 ",
+    )
+    stale = dict(item, finding_id=second["id"])
+    api("batch_set_finding_notes", code=409, items=[item, stale])
+    assert api("get_finding", finding_id=first["id"])["note"] == ""
+    result = api(
+        "batch_set_finding_notes", items=[item, dict(stale, expected_note_version=1)]
+    )
+    assert result["items"][1]["note_version"] == 2
+    for extended in (True, False):
+        rows = api("search_findings", keys[1], full_text=extended)["items"]
+        row = next(x for x in rows if x["id"] == first["id"])
+        assert row["note"] == "本月暂缓" and row["note_version"] == 1 and row["note_at"]
+    api("set_finding_note", keys[1], code=409, **item)
+    out = asyncio.run(
+        remote(
+            keys[1],
+            "set_finding_note",
+            project_id=pid,
+            idempotency_key=uid(),
+            **dict(item, expected_note_version=1, note=""),
+        )
+    )
+    assert out["version"] == 1 and out["note_version"] == 2 and not out["note"]
+    detail = api("get_finding", finding_id=first["id"])
+    assert len(detail["revisions"]) == 1 and detail["note_version"] == 2
+
+
 def test_browser(hub, tmp_path):
     from playwright.sync_api import sync_playwright
     import sys
@@ -302,7 +338,7 @@ def test_browser(hub, tmp_path):
             if sys.platform == "win32" or shutil.which("google-chrome")
             else None,
         )
-        page = browser.new_page()
+        page = browser.new_page(timezone_id="America/Los_Angeles")
         page.set_default_timeout(4000)
         page.on("pageerror", lambda e: print(e))
         http_url = url.replace("127.0.0.1", "hub.test")
@@ -341,6 +377,10 @@ def test_browser(hub, tmp_path):
         page.locator(".folder-extra summary").click()
         page.get_by_placeholder("选择或输入路径").fill("资料 / 示例")
         page.get_by_placeholder("只提交已选片段").fill("<script>example</script>")
+        page.get_by_placeholder("团队备注（可选").fill("暂缓处理")
+        page.get_by_text("来源、通报与复测（可选）").click()
+        page.get_by_label("通报截止时间", exact=True).fill("2027-01-01T00:15:00")
+        page.get_by_text("来源、通报与复测（可选）").click()
         directory = tmp_path / "figures"
         directory.mkdir()
         (directory / "demo 1.txt").write_bytes(b"example fixture")
@@ -350,6 +390,20 @@ def test_browser(hub, tmp_path):
         page.get_by_text("保存记录").click()
         page.get_by_text("虚构资料").first.click()
         page.get_by_text("<script>example</script>", exact=True).first.wait_for()
+        page.get_by_text("通报记录（可选）", exact=True).click()
+        page.get_by_text("2027-01-01 00:15:00（Asia/Shanghai）").wait_for()
+        page.get_by_text("通报记录（可选）", exact=True).click()
+        page.get_by_text("暂缓处理", exact=True).wait_for()
+        page.get_by_role("button", name="编辑备注", exact=True).click()
+        page.get_by_placeholder("例如：12 月同一 IP").fill("下月再考虑")
+        page.get_by_role("button", name="保存备注").click()
+        page.get_by_text("下月再考虑", exact=True).wait_for()
+        row = api("search_findings", keyword="虚构资料")["items"][0]
+        assert row["note"] == "下月再考虑"
+        assert (
+            api("get_finding", finding_id=row["id"])["deadline"]
+            == "2026-12-31T16:15:00+00:00"
+        )
         with page.expect_response("**/findings/get_activity"):
             page.get_by_text("操作时间线", exact=False).first.click()
         page.locator(".history-sections .person").filter(

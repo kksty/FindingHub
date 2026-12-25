@@ -7,10 +7,11 @@
   },
   "type": "module",
   "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
+    "@lucide/vue": "1.96.0",
     "@noble/hashes": "2.0.1",
     "@vitejs/plugin-vue": "^6.1.2",
     "element-plus": "^2.14.10",
-    "@lucide/vue": "1.96.0",
     "prettier": "^3.10.3",
     "typescript": "^6.0.3",
     "vite": "^8.4.5",

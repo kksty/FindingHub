@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ProjectZone from "./ProjectZone.vue";
+import { projectTime } from "./projectTime";
 import { defineAsyncComponent, shallowRef, nextTick } from "vue";
 import AssetLinks from "./AssetLinks.vue";
 import { assetFields, type AssetQuery } from "./assets";
@@ -23,6 +24,9 @@ import {
   Upload,
 } from "@lucide/vue";
 const History = defineAsyncComponent(() => import("./History.vue"));
+const ProjectDateTime = defineAsyncComponent(
+  () => import("./ProjectDateTime.vue"),
+);
 const Team = defineAsyncComponent(() => import("./Team.vue"));
 import {
   Layers,
@@ -384,6 +388,7 @@ async function api(
         {
           unauthorized: "凭证无效或已过期",
           forbidden: "权限不足",
+          note_conflict: "备注已被修改，请复制本次输入，刷新后再编辑",
           version_conflict: "版本已变化，请刷新后重试",
           view_exists: "视图名称已存在，可选择覆盖已有视图",
           conflicting_range: "相对时间和具体日期不能同时使用",
@@ -534,6 +539,48 @@ function selectFolder(path: string) {
   if (path === "/") delete filter.value.folder;
   else filter.value.folder = path === "//" ? "" : path;
   load(false, true);
+}
+const noteRows = shallowRef<any[]>([]),
+  noteText = ref(""),
+  savingNote = ref(false);
+function editNotes(rows: any[]) {
+  noteRows.value = rows;
+  noteText.value = rows.length === 1 ? rows[0].note || "" : "";
+}
+async function saveNotes() {
+  const rows = noteRows.value,
+    projectId = pid.value,
+    text = noteText.value.trim();
+  if (savingNote.value || !rows.length || (rows.length > 1 && !text)) return;
+  const items = rows.map((row) => ({
+    finding_id: row.id,
+    expected_version: row.version,
+    expected_note_version: row.note_version ?? 0,
+    note: rows.length > 1 && row.note ? row.note + "\n" + text : text,
+  }));
+  if (items.some((item) => item.note.length > 2000))
+    return ElMessage.warning("追加后有备注超过 2000 字，请缩短内容");
+  savingNote.value = true;
+  try {
+    const result = await api("batch_set_finding_notes", { items }, true);
+    if (projectId !== pid.value) return;
+    const changes = new Map<string, any>(
+      result.items.map((item: any) => [item.id, item]),
+    );
+    function update(row: any) {
+      const change = changes.get(row.id);
+      if (!change || row.note_version > change.note_version) return row;
+      const { note, note_version, note_by, note_at } = change;
+      return { ...row, note, note_version, note_by, note_at };
+    }
+    pool.value = { ...pool.value, items: pool.value.items.map(update) };
+    selected.value = selected.value.map(update);
+    if (detail.value) detail.value = update(detail.value);
+    noteRows.value = [];
+    ElMessage.success(text ? "备注已保存" : "备注已清空");
+  } finally {
+    savingNote.value = false;
+  }
 }
 function startMove(rows: any[]) {
   destination.value = rows.length === 1 ? rows[0].folder || "" : "";
@@ -1002,9 +1049,8 @@ async function uploadDraft() {
   const payload = {
     finding_id: d.id,
     expected_version: d.version,
-    notified_at: d.notified_at
-      ? new Date(d.notified_at).toISOString()
-      : undefined,
+    note: d.id ? undefined : d.note?.trim() || undefined,
+    notified_at: d.notified_at || undefined,
     clear_deadline: d.id && !d.deadline ? true : undefined,
     clear_notified_at: d.id && !d.notified_at ? true : undefined,
     source_ref: d.source_ref || undefined,
@@ -1016,7 +1062,7 @@ async function uploadDraft() {
     tags: parseTags(d.tags),
     ...Object.fromEntries(assetFields.map(({ field }) => [field, d[field]])),
     attachment_ids,
-    deadline: d.deadline ? new Date(d.deadline).toISOString() : undefined,
+    deadline: d.deadline || undefined,
   };
   // A response can be lost after commit. Only reuse the key for an identical draft.
   const signature = JSON.stringify(payload);
@@ -1744,6 +1790,7 @@ const confirm = window.confirm.bind(window),
         v-if="panel"
         :key="pid"
         :mode="panel"
+        :timezone="project.timezone"
         :api="api"
         @close="
           panel = '';
@@ -2093,7 +2140,7 @@ const confirm = window.confirm.bind(window),
                 value="week" /><el-option
                 label="本月登记"
                 value="month" /></el-select
-            ><small v-if="filter.period">按 {{ project.timezone }} 统计</small>
+            ><small>按 {{ project.timezone }} 筛选登记时间</small>
             <el-select
               v-for="(label, k) in { created_by: '提交人', assignee: '领取人' }"
               clearable
@@ -2126,16 +2173,14 @@ const confirm = window.confirm.bind(window),
               placeholder="报告记录"
               ><el-option v-for="r in reports" :value="r.id" :label="r.name"
             /></el-select>
-            <el-date-picker
-              type="datetime"
-              placeholder="开始（含）"
-              value-format="YYYY-MM-DDTHH:mm:ssZ"
+            <ProjectDateTime
+              :zone="project.timezone"
+              label="开始（含）"
               v-model="filter.start"
               :disabled="!!filter.period"
-            /><el-date-picker
-              type="datetime"
-              placeholder="结束（不含）"
-              value-format="YYYY-MM-DDTHH:mm:ssZ"
+            /><ProjectDateTime
+              :zone="project.timezone"
+              label="结束（不含）"
               v-model="filter.end"
               :disabled="!!filter.period"
             />
@@ -2226,6 +2271,12 @@ const confirm = window.confirm.bind(window),
                   >{{
                     mineSelected ? "归还到漏洞池" : "回收至漏洞池"
                   }}</el-button
+                >
+                <el-button
+                  v-if="canWrite"
+                  :disabled="ids.length > 100"
+                  @click="editNotes(selected)"
+                  >{{ ids.length > 1 ? "批量追加备注" : "编辑备注" }}</el-button
                 >
                 <el-button
                   v-if="canWrite"
@@ -2347,6 +2398,7 @@ const confirm = window.confirm.bind(window),
             </div>
             <FindingList
               v-model="selected"
+              :timezone="project.timezone"
               :rows="pool.items"
               :writable="canWrite"
               :states="states"
@@ -2419,7 +2471,7 @@ const confirm = window.confirm.bind(window),
               {{ r.count }} 条
               {{
                 r.created_at
-                  ? " · " + new Date(r.created_at).toLocaleDateString()
+                  ? " · " + projectTime(r.created_at, project.timezone, true)
                   : ""
               }}</small
             >
@@ -2534,6 +2586,49 @@ const confirm = window.confirm.bind(window),
         </div></template
       ></el-dialog
     >
+    <el-dialog
+      :model-value="!!noteRows.length"
+      append-to-body
+      :title="
+        noteRows.length > 1
+          ? '批量追加备注 · ' + noteRows.length + ' 条'
+          : '团队备注 · ' + noteRows[0]?.number
+      "
+      width="min(480px,92vw)"
+      :before-close="
+        () => {
+          if (!savingNote) noteRows = [];
+        }
+      "
+    >
+      <p>
+        项目成员和 Agent 可见。{{
+          noteRows.length > 1
+            ? "另起一行追加，保留原备注。"
+            : "清空内容并保存即可删除备注。"
+        }}
+      </p>
+      <el-input
+        type="textarea"
+        v-model="noteText"
+        placeholder="例如：12 月同一 IP 已出报告，明年 1 月再考虑"
+        :rows="5"
+        maxlength="2000"
+        show-word-limit
+        :disabled="savingNote"
+      />
+      <template #footer
+        ><el-button :disabled="savingNote" @click="noteRows = []"
+          >取消</el-button
+        ><el-button
+          type="primary"
+          :loading="savingNote"
+          :disabled="noteRows.length > 1 && !noteText.trim()"
+          @click="saveNotes"
+          >保存备注</el-button
+        ></template
+      >
+    </el-dialog>
     <el-dialog v-model="viewDialog" title="我的视图" width="min(560px,92vw)">
       <p>
         保存当前筛选条件，仅你在这个项目中可见。打开视图时会重新查询最新记录。
@@ -2667,6 +2762,22 @@ const confirm = window.confirm.bind(window),
           ><span>{{ states[detail.writing_status] }}</span
           ><small class="truncate" :title="detail.id">{{ detail.id }}</small>
         </div>
+        <section v-if="detail.note || canWrite" class="handoff-note">
+          <b>团队备注</b>
+          <small v-if="detail.note"
+            >{{ detail.note_by }} ·
+            {{ projectTime(detail.note_at, project.timezone) }} ·
+            {{ project.timezone }}</small
+          >
+          <el-button
+            v-if="canWrite"
+            text
+            type="primary"
+            @click="editNotes([detail])"
+            >{{ detail.note ? "编辑备注" : "添加备注" }}</el-button
+          >
+          <p v-if="detail.note">{{ detail.note }}</p>
+        </section>
         <section
           v-if="detail.handoff && unfinished(detail)"
           class="handoff-note"
@@ -2683,7 +2794,9 @@ const confirm = window.confirm.bind(window),
             "
             >原负责人 {{ detail.handoff.previous_assignee }}</small
           >
-          <small>{{ new Date(detail.handoff.time).toLocaleString() }}</small>
+          <small>{{
+            projectTime(detail.handoff.time, project.timezone)
+          }}</small>
           <p>{{ detail.handoff.reason }}</p>
         </section>
         <div v-if="detail.folder" class="detail-folder">
@@ -2892,8 +3005,13 @@ const confirm = window.confirm.bind(window),
         <details class="extras">
           <summary>通报记录（可选）</summary>
           <p>
-            已通报时间 · {{ detail.notified_at || "未登记" }}　截止时间 ·
-            {{ detail.deadline || "未设定" }}
+            已通报时间 ·
+            {{
+              projectTime(detail.notified_at, project.timezone) || "未登记"
+            }}　截止时间 ·
+            {{ projectTime(detail.deadline, project.timezone) || "未设定" }}（{{
+              project.timezone
+            }}）
           </p>
           <el-button
             v-if="canWrite && !detail.notified_at"
@@ -2938,6 +3056,13 @@ const confirm = window.confirm.bind(window),
           :rows="9"
           placeholder="只提交已选片段"
           v-model="draft.content"
+        /><el-input
+          v-if="!draft.id"
+          v-model="draft.note"
+          type="textarea"
+          :rows="2"
+          maxlength="2000"
+          placeholder="团队备注（可选，成员和 Agent 可见）"
         /><el-input v-model="draft.tags" placeholder="标签，以逗号分隔" />
         <details
           class="extras folder-extra"
@@ -2990,16 +3115,17 @@ const confirm = window.confirm.bind(window),
                 placeholder="实际发现者"
                 v-model="draft.discovered_by"
             /></template>
-            <label
-              >通报截止时间　<el-date-picker
-                type="datetime"
-                v-model="draft.deadline"
-            /></label>
-            <label
-              >已通报时间　　<el-date-picker
-                type="datetime"
-                v-model="draft.notified_at"
-            /></label>
+            <small>通报时间按 {{ project.timezone }} 填写</small>
+            <ProjectDateTime
+              :zone="project.timezone"
+              label="通报截止时间"
+              v-model="draft.deadline"
+            />
+            <ProjectDateTime
+              :zone="project.timezone"
+              label="已通报时间"
+              v-model="draft.notified_at"
+            />
             <small>仅记录通知时间，不会对外发送消息或更改写作进度。</small>
             <el-checkbox v-model="draft.retest_pending">待复测</el-checkbox>
           </div>
@@ -3241,7 +3367,7 @@ const confirm = window.confirm.bind(window),
         <details class="extras">
           <summary>批次与交付历史</summary>
           <div v-for="h in report.history" class="person">
-            {{ h.time.slice(0, 16).replace("T", " ") }} · {{ h.user }} ·
+            {{ projectTime(h.time, project.timezone) }} · {{ h.user }} ·
             {{
               ["release_finding", "record_written_report"].includes(h.action)
                 ? (h.action === "release_finding" ? "归还 " : "转入报告 ") +

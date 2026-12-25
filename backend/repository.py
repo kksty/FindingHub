@@ -329,7 +329,7 @@ def load(
         payload = t.c.payload
         if summary and db.dialect.name == "postgresql":
             fields = {
-                "findings": "id title number version assignee claimed_at handoff created_at created_by tags folder asset_ips asset_hosts asset_companies archived merged_into deadline notified_at attachment_ids retest_pending missing",
+                "findings": "id title number version note note_version note_at note_by assignee claimed_at handoff created_at created_by tags folder asset_ips asset_hosts asset_companies archived merged_into deadline notified_at attachment_ids retest_pending missing",
                 "reports": "id name owner purpose round version cancelled"
                 if report_list
                 else "purpose cancelled",

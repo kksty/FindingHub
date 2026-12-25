@@ -265,6 +265,15 @@ def check_search_range(model):
         check(model.start < model.end, "invalid_range")
 
 
+def note_fields(f):
+    return dict(
+        note=f.get("note") or "",
+        note_version=f.get("note_version") or 0,
+        note_by=f.get("note_by"),
+        note_at=f.get("note_at"),
+    )
+
+
 def asset_links(f):
     return {field: f.get(field) or [] for field in ASSET_FIELDS.values()}
 
@@ -461,6 +470,7 @@ def search(p, a, user, counts=None, lead=False):
             ),
             folder=f.get("folder") or "",
             **asset_links(f),
+            **note_fields(f),
             report_status=status,
             writing_status=regular.get(f["id"], "unscheduled"),
             claimed_at=f.get("claimed_at"),
@@ -547,7 +557,12 @@ def finding(p, n, a, user, lead):
                 if fid in pair
             ]
             return dict(
-                **(f | asset_links(f) | {"folder": f.get("folder") or ""}),
+                **(
+                    f
+                    | asset_links(f)
+                    | note_fields(f)
+                    | {"folder": f.get("folder") or ""}
+                ),
                 writing_status=schedule(p, f),
                 current_relations=current,
                 pending_duplicates=[
@@ -589,6 +604,24 @@ def finding(p, n, a, user, lead):
                 else f[n[5:]]
             )
         version(f, a)
+    if new or n == "set_finding_note":
+        current = note_fields(f)
+        if not new:
+            check(
+                current["note_version"] == a["expected_note_version"],
+                "note_conflict",
+                409,
+            )
+        note = a.get("note", "").strip()
+        if note != current["note"]:
+            f.update(
+                note=note,
+                note_version=current["note_version"] + 1,
+                note_by=user,
+                note_at=now(),
+            )
+        if not new:
+            return dict(id=fid, version=f["version"], **note_fields(f))
     if n in ("claim_finding", "assign_finding", "release_finding"):
         check(schedule(p, f) in ("unscheduled", "planned"), "already_written", 409)
         if n == "claim_finding":

@@ -203,7 +203,7 @@ function toggle(u: any) {
         <template #label><Globe2 :size="17" />项目时区</template>
         <h3>项目时区</h3>
         <p>
-          “今天、本周、本月”和每日趋势按此时区计算。修改时区不会改变原始登记时间。
+          项目内的日期显示、通报时间录入、登记时间筛选和每日趋势均使用此时区。修改时区不会改变原始登记时间。
         </p>
         <div class="bar">
           <ProjectZone
