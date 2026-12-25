@@ -178,20 +178,94 @@ main > header > div:first-child {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  padding: clamp(36px, 5vw, 96px);
-  background: var(--soft);
-  color: var(--ink);
+  padding: clamp(36px, 5vw, 94px);
+  background:
+    radial-gradient(ellipse at 80% 15%, #504dc9, transparent 58%),
+    radial-gradient(ellipse at 10% 84%, #4c35ab, transparent 70%), #131848;
+  color: white;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
+.art .brand i {
+  background: linear-gradient(145deg, #8479ff, #4936df);
+  border-radius: 11px;
+  box-shadow: 0 5px 11px #6659f22e;
+}
+.art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(#e9eeff25 0.9px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(transparent, #000 28%, #000 63%, transparent);
+}
 .art p {
-  font-size: var(--heading);
-  color: var(--body);
+  font-size: 16px;
+  color: #d5d6ff;
 }
 .art h1 {
   font-size: clamp(24px, 2.45vw, 44px);
-  margin-bottom: var(--md);
+  margin-bottom: 12px;
+}
+.orbit {
+  margin: clamp(20px, 7vh, 60px) auto;
+  position: relative;
+  width: min(24vw, 42vh, 340px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #c6c2ff50;
+  box-shadow:
+    0 0 0 52px #aaaaff0a,
+    0 0 0 53px #ffffff18,
+    0 0 0 108px #aaaaff08,
+    0 0 0 109px #ffffff12;
+}
+.core,
+.orbit span {
+  background: linear-gradient(145deg, #ffffff38, #999dff26);
+  border: 1px solid #ffffff4f;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 20px 42px #14144336;
+}
+.core {
+  display: grid;
+  place-items: center;
+  width: 39%;
+  min-width: 72px;
+  aspect-ratio: 1;
+  border-radius: 27%;
+  background: linear-gradient(150deg, #9687ff, #534be0);
+  box-shadow: 0 0 90px #998cff94;
+  transform: rotate(-8deg);
+}
+.orbit span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+  color: #e5e4ff;
+}
+.orbit span:nth-child(2) {
+  top: 0;
+  left: 14%;
+}
+.orbit span:nth-child(3) {
+  bottom: 0;
+  right: 14%;
+}
+.orbit span:nth-child(4) {
+  top: 22%;
+  right: -4%;
+}
+.orbit span:nth-child(5) {
+  bottom: 15%;
+  left: 0;
 }
 .entry {
   display: grid;

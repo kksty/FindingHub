@@ -26,6 +26,7 @@ const History = defineAsyncComponent(() => import("./History.vue"));
 const Team = defineAsyncComponent(() => import("./Team.vue"));
 import {
   Layers,
+  LockKeyhole,
   LayoutDashboard,
   ShieldAlert,
   GitCompare,
@@ -1556,6 +1557,19 @@ const confirm = window.confirm.bind(window),
     <div class="art">
       <div class="brand">
         <i><Layers /></i>FindingHub
+      </div>
+      <div class="orbit" aria-hidden="true">
+        <div class="core"><Layers :size="60" /></div>
+        <span
+          v-for="(icon, i) in [
+            ShieldAlert,
+            ClipboardCheck,
+            UserRound,
+            LockKeyhole,
+          ]"
+          :key="i"
+          ><component :is="icon"
+        /></span>
       </div>
       <div>
         <h1>漏洞协作，一处归档。</h1>

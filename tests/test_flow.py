@@ -307,6 +307,8 @@ def test_browser(hub, tmp_path):
         page.on("pageerror", lambda e: print(e))
         http_url = url.replace("127.0.0.1", "hub.test")
         page.goto(http_url)
+        page.locator(".art .orbit .core svg").wait_for()
+        assert page.locator(".art .orbit span svg").count() == 4
         icon = page.locator('link[rel="icon"]').evaluate("link => link.href")
         assert page.evaluate(
             """async url => {
