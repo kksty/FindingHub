@@ -81,6 +81,7 @@ types = {
             "revision",
             "size",
             "limit",
+            "page_number",
             "round",
         ],
         int,
@@ -177,8 +178,8 @@ register(
     "search_findings",
     inbox_help
     + query_help
-    + "直接领用查 queue=available，全员已领取未写查 writing，已交付查 delivered，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
-    query_fields + " report_id?",
+    + "直接领用查 queue=available，全员已领取未写查 writing，已交付查 delivered，本人未写查 claimed，超7天未写查 stale。按时间和 ID 分页，默认20最多100。page_number 从1开始，超出范围返回末页，不能和 cursor 同传。mine 表示本人提交或发现且未安排。例 unclaimed=true, report_status=unscheduled。翻页沿用筛选并将 next_cursor 传给 cursor，条件变化时清空 cursor。标签需全部匹配，忽略首尾空格。start 和 end 带时区，左闭右开，结束须晚于开始，不能与 period 混用。period 按项目时区选择 month、week 或 today，queue=incomplete 查询缺少附件的记录",
+    query_fields + " report_id? page_number?",
 )
 register(
     "find_duplicates",

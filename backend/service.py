@@ -11,7 +11,7 @@ from sqlalchemy import select
 from .catalog import ASSET_FIELDS, catalog
 from .searching import EXTENDED, signals, matches_query, asset_test
 from .references import images
-from .repository import tables
+from .repository import page_offset, tables
 from .db import Project, Token, User, now, uid, token_hash
 
 root = Path(os.getenv("DATA_DIR", "data"))
@@ -444,14 +444,14 @@ def search(p, a, user, counts=None, lead=False):
     rows.sort(
         key=lambda x: (x[0]["created_at"], x[0]["id"]), reverse=a.get("sort") != "asc"
     )
-    start = 0
+    limit = a.get("limit", 20)
+    check(1 <= limit <= 100)
+    start = page_offset(a, len(rows), limit)
     if "cursor" in a:
         start = next(
             (i + 1 for i, (f, _, _) in enumerate(rows) if f["id"] == a["cursor"]), 0
         )
         check(start, "invalid_cursor")
-    limit = a.get("limit", 20)
-    check(1 <= limit <= 100)
     page = [
         dict(
             **pack(

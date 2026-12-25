@@ -158,6 +158,8 @@ def _execute(n, args, key, client):
                 extended = n == "find_duplicates" or (
                     n == "search_findings" and any(a.get(k) for k in EXTENDED)
                 )
+                if n == "search_findings" and "page_number" in a:
+                    check(a["page_number"] >= 1 and "cursor" not in a)
                 if n == "search_findings" and not extended:
                     discoveries = any(
                         k in a for k in ("mine", "discovered_by", "source_ref")
@@ -178,12 +180,14 @@ def _execute(n, args, key, client):
                         "sort",
                         "limit",
                         "cursor",
+                        "page_number",
                         "include_archived",
                     }:
                         check(1 <= a.get("limit", 20) <= 100)
                         page = page_keys(s.connection(), pid, a)
                         check(page is not None, "invalid_cursor")
                         a.pop("cursor", None)
+                        a.pop("page_number", None)
                         a.pop("keyword", None)
                     elif not discoveries and a.get("queue") != "duplicate":
                         term = a.pop("keyword", "")

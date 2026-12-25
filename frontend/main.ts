@@ -17,6 +17,7 @@ import {
   ElLoading,
   ElMessage,
   ElOption,
+  ElPagination,
   ElProgress,
   ElSelect,
   ElTabPane,
@@ -37,6 +38,7 @@ import "element-plus/es/components/input/style/css";
 import "element-plus/es/components/input-number/style/css";
 import "element-plus/es/components/loading/style/css";
 import "element-plus/es/components/message/style/css";
+import "element-plus/es/components/pagination/style/css";
 import "element-plus/es/components/progress/style/css";
 import "element-plus/es/components/select/style/css";
 import "element-plus/es/components/tabs/style/css";
@@ -59,6 +61,7 @@ for (const component of [
   ElInput,
   ElInputNumber,
   ElOption,
+  ElPagination,
   ElProgress,
   ElSelect,
   ElTabPane,

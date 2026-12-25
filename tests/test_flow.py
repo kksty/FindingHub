@@ -593,6 +593,22 @@ def test_browser(hub, tmp_path):
         page.get_by_text("分页示例20", exact=True).wait_for()
         page.get_by_role("button", name="下一页").click()
         page.get_by_text("分页示例00", exact=True).wait_for()
+        summary = page.locator(".page-summary")
+        summary.get_by_text("第 2 / 2 页").wait_for()
+        size = page.get_by_label("每页显示条数")
+        size.select_option("10")
+        summary.get_by_text("第 1 / 3 页").wait_for()
+        assert page.locator(".record:not(.headings)").count() == 10
+        page.locator(".el-pager").get_by_text("3", exact=True).click()
+        summary.get_by_text("第 3 / 3 页").wait_for()
+        assert page.locator(".record:not(.headings)").count() == 1
+        page.set_viewport_size({"width": 375, "height": 800})
+        assert page.locator(".pager").evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.set_viewport_size({"width": 1280, "height": 720})
+        size.select_option("20")
+        summary.get_by_text("第 1 / 2 页").wait_for()
+        page.get_by_role("button", name="下一页").click()
+        summary.get_by_text("第 2 / 2 页").wait_for()
         query.fill("分页示例20")
         page.get_by_role("button", name="上一页").click()
         page.get_by_text("分页示例20", exact=True).wait_for()
@@ -2083,15 +2099,23 @@ def test_paged_search_matches_filtered_search(hub):
             found = []
             while True:
                 page = api("search_findings", **filters)
-                reference = api("search_findings", tags=[], **filters)
-                for key in ("items", "next_cursor", "total"):
-                    assert page[key] == reference[key]
+                numbered = {**filters, "page_number": len(found) // 2 + 1}
+                numbered.pop("cursor", None)
+                for options in (filters, numbered):
+                    reference = api("search_findings", tags=[], **options)
+                    direct = api("search_findings", **options)
+                    for key in ("items", "next_cursor", "total"):
+                        assert page[key] == reference[key] == direct[key]
                 found.extend(item["id"] for item in page["items"])
                 if not page["next_cursor"]:
                     break
                 filters["cursor"] = page["next_cursor"]
             expected = [r["id"] for i, r in enumerate(rows) if archived or i != 2]
             assert sorted(found) == sorted(expected)
+            numbered["page_number"] = 100
+            assert api("search_findings", **numbered)["items"] == page["items"]
+    api("search_findings", code=400, page_number=0)
+    api("search_findings", code=400, page_number=1, cursor=rows[0]["id"])
     api("search_findings", code=400, keyword=term, cursor=rows[2]["id"])
     api("search_findings", code=400, keyword=term, limit=0)
     api("claim_finding", finding_id=rows[0]["id"], expected_version=1)

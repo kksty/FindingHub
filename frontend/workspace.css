@@ -26,14 +26,14 @@
   --md: 12px;
   --lg: 16px;
   --xl: 24px;
-  --caption: 12px;
-  --label: 13px;
+  --caption: 13px;
+  --label: 14px;
   --text: 14px;
   --heading: 17px;
   --display: 26px;
   --sans:
-    "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    "Inter", "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC",
+    "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
   --mono:
     "Cascadia Mono", Consolas, "SFMono-Regular", "Microsoft YaHei UI", monospace;
   --speed: 150ms;
@@ -1375,11 +1375,49 @@ button:not(.el-button):not(:disabled):active {
 }
 .pager {
   justify-content: flex-end;
+  gap: var(--sm);
   font-size: var(--label);
   color: var(--muted);
 }
+.page-summary {
+  margin-right: auto;
+  white-space: nowrap;
+}
+.pager select {
+  font: inherit;
+  color: var(--body);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  padding: 0 var(--sm);
+  height: 34px;
+  cursor: pointer;
+}
+.pager .el-pager .is-active {
+  background: var(--tint);
+  border-radius: var(--radius);
+}
 .result-area {
   min-height: 160px;
+  container-type: inline-size;
+}
+@container (max-width: 670px) {
+  .pager .el-pagination {
+    order: 1;
+    width: 100%;
+    justify-content: center;
+  }
+  .pager .page-summary,
+  .pager .back-to-actions {
+    width: 100%;
+    text-align: center;
+  }
+  .bar.pager {
+    justify-content: center;
+  }
+  .pager .el-button {
+    padding-inline: var(--sm);
+  }
 }
 .el-loading-spinner .circular {
   width: 28px;

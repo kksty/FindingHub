@@ -319,7 +319,7 @@ const stats = ref<any>({}),
   draft = ref<any>(),
   files = ref<{ file: File; path: string; uploaded?: string }[]>([]),
   saving = ref(false),
-  cursor = ref<string[]>([]),
+  listPage = ref(1),
   purpose = ref("regular"),
   drag = ref(0);
 const auth = () => ({
@@ -660,26 +660,38 @@ const searchRequest = computed(() =>
   JSON.stringify({ project_id: pid.value, ...searchArgs.value }),
 );
 const lastSearch = ref("");
+const pageSizes = [10, 20, 50, 100];
+const sizeKey = "findinghub.listPageSize";
+const savedSize = Number(window.localStorage.getItem(sizeKey));
+const pageSize = ref(pageSizes.includes(savedSize) ? savedSize : 20);
+const pageCount = computed(() =>
+  Math.ceil((pool.value.total ?? 0) / pageSize.value),
+);
+function resizeList(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const size = Number(select.value);
+  select.value = String(pageSize.value);
+  void load(1, true, size);
+}
 async function load(
-  direction: false | "prev" | "next" = false,
+  requestedPage: number | false = false,
   searchOnly = false,
+  size = pageSize.value,
 ) {
-  if (direction && busy.value) return;
+  if (requestedPage && busy.value) return;
   listRequest?.abort();
   const controller = new AbortController();
   listRequest = controller;
   const id = ++loadId;
   const query = searchRequest.value;
-  const paging = direction && query === lastSearch.value;
-  const target = paging ? [...cursor.value] : [];
-  if (paging && direction === "next") target.push(pool.value.next_cursor);
-  if (paging && direction === "prev") target.pop();
+  const paging = requestedPage && query === lastSearch.value;
+  const target = paging ? requestedPage : 1;
   if (!paging) {
     lastSearch.value = "";
-    cursor.value = [];
+    listPage.value = 1;
     clearSelection();
   }
-  listBusy.value = !!direction || searchOnly;
+  listBusy.value = !!requestedPage || searchOnly;
   busy.value = true;
   error.value = "";
   history.replaceState(
@@ -698,7 +710,7 @@ async function load(
   );
   try {
     const currentPage = page.value;
-    const full = !searchOnly && !direction;
+    const full = !searchOnly && !requestedPage;
     if (
       currentPage < 3 &&
       pid.value &&
@@ -717,7 +729,8 @@ async function load(
             "search_findings",
             {
               ...searchArgs.value,
-              cursor: target.at(-1),
+              page_number: target,
+              limit: size,
             },
             false,
             controller.signal,
@@ -731,8 +744,12 @@ async function load(
     if (batches) reports.value = batches.items;
     if (results) {
       lastSearch.value = query;
-      cursor.value = target;
       pool.value = results;
+      if (size !== pageSize.value) {
+        pageSize.value = size;
+        window.localStorage.setItem(sizeKey, String(size));
+      }
+      listPage.value = Math.min(target, pageCount.value || 1);
       if (paging) {
         await nextTick();
         listTop.value?.scrollIntoView({ block: "start" });
@@ -740,7 +757,7 @@ async function load(
     }
   } catch (e: any) {
     if (id !== loadId) return;
-    if (searchOnly || direction) {
+    if (searchOnly || requestedPage) {
       if (!paging) pool.value = { items: [] };
       ElMessage.error(e.message);
     } else error.value = e.message;
@@ -2417,13 +2434,39 @@ const confirm = window.confirm.bind(window),
               >
                 <ListChecks :size="16" />处理已选 {{ ids.length }} 条
               </button>
+              <span class="page-summary" aria-live="polite">
+                共 {{ pool.total ?? 0 }} 条<template v-if="pageCount">
+                  · 第 {{ listPage }} / {{ pageCount }} 页</template
+                >
+              </span>
+              <select
+                aria-label="每页显示条数"
+                :value="pageSize"
+                :disabled="busy"
+                @change="resizeList"
+              >
+                <option v-for="size in pageSizes" :key="size" :value="size">
+                  每页 {{ size }} 条
+                </option>
+              </select>
               <el-button
-                :disabled="busy || !cursor.length"
-                @click="load('prev')"
+                :disabled="busy || listPage <= 1"
+                @click="load(listPage - 1)"
                 >上一页</el-button
-              >第 {{ cursor.length + 1 }} 页<el-button
-                :disabled="busy || !pool.next_cursor"
-                @click="load('next')"
+              >
+              <el-pagination
+                v-if="pageCount > 1"
+                layout="pager"
+                :pager-count="5"
+                :current-page="listPage"
+                :page-size="pageSize"
+                :total="pool.total"
+                :disabled="busy"
+                @update:current-page="load($event)"
+              />
+              <el-button
+                :disabled="busy || listPage >= pageCount"
+                @click="load(listPage + 1)"
                 >下一页</el-button
               >
             </div>

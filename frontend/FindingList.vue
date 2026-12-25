@@ -47,6 +47,16 @@ function status(row: any) {
     <div
       v-for="row in rows"
       :key="row.id"
+      v-memo="[
+        row,
+        picked.has(row.id),
+        !!selected.length,
+        writable,
+        reportMode,
+        timezone,
+        states,
+        unfinished,
+      ]"
       class="record"
       :class="{ picked: picked.has(row.id) }"
     >
@@ -63,7 +73,7 @@ function status(row: any) {
       <span class="serial truncate" :title="row.number">{{ row.number }}</span>
       <div class="subject-cell">
         <button
-          class="subject truncate"
+          class="subject"
           :title="row.title || '查看记录详情'"
           @click="$emit('open', row.id)"
         >
@@ -156,10 +166,10 @@ function status(row: any) {
   display: grid;
   grid-template-columns:
     20px 88px minmax(140px, 1fr) 88px minmax(96px, 0.32fr)
-    80px 88px;
+    80px 96px;
   gap: var(--md);
   align-items: center;
-  padding: var(--md) var(--lg);
+  padding: 14px var(--lg);
   border-bottom: 1px solid var(--line);
   font-size: var(--label);
   color: var(--body);
@@ -198,9 +208,15 @@ time,
 .subject {
   font-weight: 600;
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 1.55;
   text-align: left;
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 0;
 }
 .subject:hover,
@@ -270,6 +286,7 @@ em {
 }
 .serial {
   font-family: var(--mono);
+  font-size: var(--caption);
 }
 .no-results {
   text-align: center;
@@ -277,7 +294,7 @@ em {
 .records {
   container-type: inline-size;
 }
-@container (max-width:720px) {
+@container (max-width:780px) {
   .record {
     grid-template-columns: 16px minmax(0, 1fr) auto auto;
     gap: var(--sm) var(--md);
@@ -314,14 +331,6 @@ em {
   }
   time {
     grid-column: 2/-1;
-  }
-}
-@container (max-width:540px) {
-  .subject {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
 }
 </style>

@@ -209,6 +209,11 @@ def folder_counts(db, pid, include_archived=False):
     ]
 
 
+def page_offset(args, total, limit):
+    last = max(0, (total - 1) // limit)
+    return min(args.get("page_number", 1) - 1, last) * limit
+
+
 def page_keys(db, pid, args):
     """Page by the same (created_at, id) ordering as service.search."""
     t = tables["findings"].c
@@ -244,6 +249,8 @@ def page_keys(db, pid, args):
         q = q.where(order > (stamp, cursor) if asc else order < (stamp, cursor))
     q = q.order_by(created, t.key) if asc else q.order_by(created.desc(), t.key.desc())
     limit = args.get("limit", 20)
+    if "page_number" in args:
+        q = q.offset(page_offset(args, total, limit))
     keys = list(db.scalars(q.limit(limit + 1)))
     return keys[:limit], total, keys[limit - 1] if len(keys) > limit else None
 
